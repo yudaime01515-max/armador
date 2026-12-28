@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Armador de Video - Rinco</title>
+<title>Armador de Video - Rinco | Viñetas históricas</title>
 <style>
 *{box-sizing:border-box}
 body{
@@ -78,7 +78,7 @@ a{display:block;color:#91e8d0;margin:8px}
 <body>
 
 <h1>🎬 Armador de Video Profesional</h1>
-<p>Gameplay · Narrador · Rinco · Chroma Key · Subtítulos · MP4</p>
+<p>Gameplay · Narrador · Rinco · Chroma Key · Subtítulos · MP4<br><small>Versión: viñetas históricas centradas · audio continuo</small></p>
 
 <section class="card">
 <h2>1. CARGAR ARCHIVOS</h2>
@@ -267,9 +267,9 @@ Rinco está incluido dentro del gameplay
 
 <section class="card">
 
-<h2>4. DIBUJITOS Y VIÑETAS</h2>
+<h2>4. VIÑETAS HISTÓRICAS CENTRADAS</h2>
 
-<label>Palabra = dibujo</label>
+<label>Palabra = símbolo de referencia</label><p>Las palabras históricas tienen ilustraciones originales; los símbolos personalizados sirven de respaldo.</p>
 
 <textarea id="drawings" rows="17">pan=🍞
 trigo=🌾
@@ -292,10 +292,20 @@ rey=👑
 arquitectura=🏛️
 río=🌊
 herramientas=🛠️
-vacaciones=🏖️</textarea>
+vacaciones=🏖️
+dioses=🏺
+jeroglíficos=📜
+papiro=📜
+vasija=🏺
+cedro=🪵
+cantera=🪨
+lino=🌾
+marfil=🏺
+fortaleza=🏰
+escalones=🔺</textarea>
 
 <label><input type="checkbox" id="boatOpening" checked> Mostrar el barco navegando al comenzar (00:00)</label>
-<div class="grid"><div><label>Duración del barco inicial (segundos)</label><input id="boatDuration" type="number" min="1" max="15" step=".5" value="4"></div></div>
+<div class="grid"><div><label>Duración del barco inicial (segundos)</label><input id="boatDuration" type="number" min="1" max="15" step=".5" value="4"></div><div><label>Tamaño de viñetas (% del alto)</label><input id="vignetteSize" type="number" min="12" max="34" value="23"></div></div>
 <h3>Momentos exactos de cada viñeta</h3>
 <p>Los tiempos sugeridos usan la actividad de voz del audio y el guion, pero no son transcripción palabra por palabra. Ajusta los segundos si hace falta. «Marcar ahora» fija la viñeta justo al momento que escuchas durante una vista previa.</p>
 <button id="rebuildCues" class="secondary">Recalcular sugerencias</button>
@@ -422,7 +432,7 @@ const settings=[
   'mode','embedded','autoGreen','cropX','rx','ry','rw','rh',
   'strength','soft','size','idleSize','talkX','talkY',
   'introAt','introMode','volG','volN','volP','corrections',
-  'drawings','subN','subSize','subWords','bubbleSize','boatOpening','boatDuration','script','from','sample','quality','fit'
+  'drawings','subN','subSize','subWords','bubbleSize','boatOpening','boatDuration','vignetteSize','script','from','sample','quality','fit'
 ];
 
 let rows=[];
@@ -432,6 +442,11 @@ let loaded={};
 let urls={};
 let ac=null;
 let mix=null;
+let audioBus=null;
+const decodedVoices={};
+let scheduledVoices=[];
+let scheduledVoiceKinds=new Set();
+let voiceGains={};
 let gains={};
 
 let running=false;
@@ -484,6 +499,7 @@ function audioReady(){
     mix=ac.createMediaStreamDestination();
 
     const compressor=ac.createDynamicsCompressor();
+    audioBus=compressor;
 
     compressor.connect(mix);
 
@@ -651,6 +667,66 @@ function weight(t){
 
 }
 
+async function decodeVoice(file,kind){
+  if(decodedVoices[kind]?.file===file)return decodedVoices[kind].buffer;
+  const buffer=await ac.decodeAudioData(await file.arrayBuffer());
+  if(kind)decodedVoices[kind]={file,buffer};
+  return buffer;
+}
+
+async function prepareVoiceBuffers(){
+  const ready={};
+  if(config.mode!=='tracks')return ready;
+  for(const [kind,id] of [['N','n'],['P','p']]){
+    if(!loaded[id])continue;
+    try{ready[kind]=await decodeVoice(loaded[id],kind);}
+    catch{ /* Fallback to the media element if the codec cannot be decoded. */ }
+  }
+  return ready;
+}
+
+function stopScheduledVoices(){
+  for(const node of scheduledVoices){
+    try{node.stop();}catch{}
+    try{node.disconnect();}catch{}
+  }
+  for(const gain of Object.values(voiceGains)){try{gain.disconnect();}catch{}}
+  scheduledVoices=[];scheduledVoiceKinds.clear();voiceGains={};
+}
+
+// Each audio segment is scheduled once against one clock, not sought on every frame.
+function scheduleVoices(buffers){
+  stopScheduledVoices();
+  for(const [kind,buffer] of Object.entries(buffers)){
+    const nodes=[];
+    const gain=ac.createGain();
+    gain.gain.value=clamp(num(kind==='N'?'volN':'volP')/100,0,1);
+    gain.connect(audioBus);
+    try{
+      for(const r of rows.filter(r=>r.who===kind)){
+        for(const part of sections(r.a,r.b)){
+          const outputStart=part.a+part.offset;
+          const a=Math.max(beginAt,outputStart);
+          const b=Math.min(endAt,part.b+part.offset);
+          const offset=r.src+part.a-r.a+a-outputStart;
+          const length=Math.min(b-a,buffer.duration-offset);
+          if(length<=.002||offset<0)continue;
+          const node=ac.createBufferSource();
+          node.buffer=buffer;node.connect(gain);
+          nodes.push(node);
+          node.start(clock+a-beginAt,offset,length);
+        }
+      }
+      scheduledVoices.push(...nodes);
+      scheduledVoiceKinds.add(kind);voiceGains[kind]=gain;
+      pause(kind==='N'?'n':'p');
+    }catch{
+      for(const node of nodes){try{node.stop();}catch{}try{node.disconnect();}catch{}}
+      gain.disconnect();
+    }
+  }
+}
+
 async function silences(file,profileKey){
 
   if(profileKey)delete speechProfiles[profileKey];
@@ -658,9 +734,7 @@ async function silences(file,profileKey){
 
   try{
 
-    const b=await ac.decodeAudioData(
-      await file.arrayBuffer()
-    );
+    const b=await decodeVoice(file,profileKey);
 
     const a=b.getChannelData(0);
 
@@ -1219,7 +1293,7 @@ function sync(id,t,play,vol=0,force=false){
   const video=(id==='g'||id==='i');
   // No buscar de nuevo en el video por cada cambio de subtítulo.
   const drift=Math.abs(el.currentTime-target);
-  const resync=drift>(video?1.8:.8)&&now-(lastSeek[id]||0)>1800;
+  const resync=(video||id==='r')&&drift>(video?1.8:.8)&&now-(lastSeek[id]||0)>1800;
   if((force||resync)&&(!el.seeking||force)&&drift>(force?.035:.8)){
     try{el.currentTime=target;lastSeek[id]=now;}catch{}
   }
@@ -1248,8 +1322,12 @@ function state(t,play=true,force=false){
   const gameSlot=q.intro?'intro':config.corrections.findIndex(x=>q.t>=x.a&&q.t<x.b);
   const forceGame=force||lastGameSlot!==gameSlot;
   lastGameSlot=gameSlot;
+  const previous=Number.isInteger(lastState)?rows[lastState]:null;
+  const contiguous=previous&&e&&previous.who===e.who&&Math.abs(previous.b-e.a)<.05&&Math.abs(previous.src+previous.b-previous.a-e.src)<.05;
+  const voiceForce=force||(lastState!==key&&!contiguous);
   force=force||lastState!==key;
   lastState=key;
+  for(const [kind,gain] of Object.entries(voiceGains)){const v=clamp(num(kind==='N'?'volN':'volP')/100,0,1);if(gain.gain.value!==v)gain.gain.value=v;}
 
   if(q.intro){
 
@@ -1304,13 +1382,8 @@ function state(t,play=true,force=false){
 
     if(e.who==='N'){
 
-      sync(
-        'n',
-        e.src+rel,
-        play,
-        num('volN')/100,
-        force
-      );
+      if(scheduledVoiceKinds.has('N'))pause('n');
+      else sync('n',e.src+rel,play,num('volN')/100,voiceForce);
 
       pause('p');
 
@@ -1320,13 +1393,8 @@ function state(t,play=true,force=false){
 
       if(loaded.p){
 
-        sync(
-          'p',
-          e.src+rel,
-          play,
-          num('volP')/100,
-          force
-        );
+        if(scheduledVoiceKinds.has('P'))pause('p');
+        else sync('p',e.src+rel,play,num('volP')/100,voiceForce);
 
       }
 
@@ -1625,32 +1693,42 @@ function bubble(text,characterBox,play){
   c.restore();
 }
 
-function captionChunk(e,t){
-
-  const words=e.text.split(/\s+/);
-
-  const count=Math.max(
-    1,Math.ceil(words.length/clamp(Math.round(num("subWords")||6),3,10))
-  );
-
-  const part=Math.min(
-    count-1,
-    Math.floor(
-      clamp((t-e.a)/(e.b-e.a),0,.99999)*count
-    )
-  );
-
-  return words.slice(
-    Math.floor(part*words.length/count),
-    Math.floor((part+1)*words.length/count)
-  ).join(' ');
-
+const captionCache=new WeakMap();
+function captionParts(e){
+  const words=e.text.trim().split(/\s+/).filter(Boolean);
+  const size=clamp(Math.round(num('subWords')||6),3,10);
+  const profile=$('mode').value==='tracks'?speechProfiles[e.who]:null;
+  const cached=captionCache.get(e);
+  if(cached&&cached.text===e.text&&cached.a===e.a&&cached.b===e.b&&cached.src===e.src&&cached.size===size&&cached.profile===profile)return cached.parts;
+  const count=Math.max(1,Math.ceil(words.length/size));
+  const clean=words.map(w=>norm(w).replace(/[^a-z0-9]/g,'')||w);
+  const parts=[];
+  for(let j=0;j<count;j++){
+    const first=Math.floor(j*words.length/count),last=Math.floor((j+1)*words.length/count);
+    const a=j===0?e.a:e.a+(e.b-e.a)*wordFraction(e,clean,first);
+    const b=j===count-1?e.b:e.a+(e.b-e.a)*wordFraction(e,clean,last);
+    parts.push({a,b,text:words.slice(first,last).join(' ')});
+  }
+  captionCache.set(e,{text:e.text,a:e.a,b:e.b,src:e.src,size,profile,parts});
+  return parts;
 }
+function captionChunk(e,t){
+  const parts=captionParts(e);
+  return (parts.find(p=>t>=p.a&&t<p.b)||parts[parts.length-1])?.text||'';
+}
+
 
 const cueAliases={
   barco:['barco','barcos','barquita','barquitas','balsa','balsas','embarcacion','embarcaciones','nave','naves','navegacion','navegar','navegando','zarpar'],
   comercio:['comercio','comercial','comerciales','trueque','intercambio','intercambiaban'],
-  rey:['rey','reyes','faraon','faraones']
+  rey:['rey','reyes','faraon','faraones','djoser','khufu','keops','narmer','sekhemkhet'],
+  piramide:['piramide','piramides'],
+  piedra:['piedra','piedras','roca','rocas','bloque','bloques','cantera','canteras'],
+  madera:['cedro','ebano','madera','tablones'],
+  vasija:['vasija','vasijas','ceramica'],
+  papiro:['papiro','papiros'],
+  trigo:['trigo','cosecha','cosechas'],
+  herramienta:['herramienta','herramientas']
 };
 
 function lowerBound(values,target){
@@ -1687,18 +1765,35 @@ function cueDuration(cue){
   return cue.opening?clamp(num('boatDuration')||4,1,15):clamp(Number(cue.d)||2.5,.3,30);
 }
 
+function cueGraphicInfo(match,words,j){
+  const nearby=words.slice(Math.max(0,j-4),j+6).join(' ');
+  const whole=words.join(' ');
+  if(match.k==='piramide'){
+    if(/\b(gran|grande|grandes|enorme|enormes|gigante|gigantes|alta|altas|mayor)\b/.test(nearby))
+      return {name:'Gran pirámide',type:'pyramid-large'};
+    if(/\b(saqqara|escalones)\b/.test(whole)||/\bprimera piramide\b/.test(nearby))
+      return {name:'Pirámide escalonada',type:'pyramid-step'};
+    if(words[j]==='piramides')return {name:'Pirámides',type:'pyramid-group'};
+    return {name:'Pirámide',type:'pyramid'};
+  }
+  if(match.k==='escalones'&&/\b(piedra|saqqara|piramide)\b/.test(whole))
+    return {name:'Pirámide escalonada',type:'pyramid-step'};
+  if(match.k==='piedra')return {name:/^cantera/.test(words[j])?'Cantera':/preciosas/.test(nearby)?'Piedras preciosas':'Piedras',type:/preciosas/.test(nearby)?'gems':'stone'};
+  return {name:match.name,type:match.k};
+}
+
 function buildCues(preserve){
   if(!rows.length){$('cueStatus').textContent='Carga el guion y analiza los audios primero.';return;}
   const manual=preserve?cues.filter(x=>x.manual&&!x.opening):[];
   const out=[];
   const dictionary=parseDrawings();
+  for(const [k,name,v] of [['piramide','pirámide','🔺'],['piedra','piedra','🪨'],['escalones','escalones','🔺'],['barco','barco','⛵'],['comercio','comercio','🤝']]){if(!dictionary.some(x=>x.k===k))dictionary.push({k,name,v});}
   if($('boatOpening').checked){
     const boat=dictionary.find(x=>x.k==='barco');
     out.push({id:'opening-boat',name:'Barco',v:boat?.v||'⛵',opening:true,manual:true,a:0,d:4});
   }
   const last=new Map();
   rows.forEach((row,i)=>{
-    if(row.who!=='N')return;
     const words=norm(row.text).match(/[a-z0-9]+/g)||[];
     for(let j=0;j<words.length;j++){
       const word=words[j];
@@ -1711,10 +1806,11 @@ function buildCues(preserve){
       if(fixed)continue;
       const f=wordFraction(row,words,j);
       const at=row.a+(row.b-row.a)*f;
-      if(last.has(match.k)&&at-last.get(match.k)<2.4)continue;
+      if(last.has(match.k)&&at-last.get(match.k)<(match.k==='piramide'||match.k==='piedra'?1.2:2.4))continue;
       last.set(match.k,at);
       if(match.k==='barco'&&$('boatOpening').checked&&at<cueDuration({opening:true})-.3)continue;
-      out.push({id,name:match.name,v:match.v,word,row:i,f,d:match.k==='barco'?3.2:2.4});
+      const info=cueGraphicInfo(match,words,j);
+      out.push({id,name:info.name,v:match.v,word,row:i,f,type:info.type,d:info.type.startsWith('pyramid')?3.5:info.type==='stone'?2.8:match.k==='barco'?3.2:2.4});
     }
   });
   cues=out.concat(manual);
@@ -1736,7 +1832,7 @@ function renderCues(){
     const emoji=document.createElement('input');emoji.value=cue.v;emoji.style.width='65px';
     emoji.onchange=()=>{cue.v=emoji.value;};
     const name=document.createElement('input');name.value=cue.name;name.style.width='125px';
-    name.onchange=()=>{cue.name=name.value;};
+    name.onchange=()=>{cue.name=name.value;delete cue.type;};
     label.append(emoji,name);
     if(cue.word){const small=document.createElement('small');small.textContent=' '+cue.word;label.append(small);}
     tr.append(label);
@@ -1774,11 +1870,247 @@ function currentEmoji(e,t){
   for(const cue of cues){
     if(cue.opening&&!$('boatOpening').checked)continue;
     const a=cueTime(cue),d=cueDuration(cue);
-    if(t>=a&&t<a+d&&(!candidate||a>=candidate.at)){
-      candidate={...cue,age:t-a,at:a,duration:d};
+    const landmark=String(cue.type||'').startsWith('pyramid')||['stone','gems'].includes(cue.type);
+    const priority=cue.manual?4:landmark?2:1;
+    if(t>=a&&t<a+d&&(!candidate||priority>candidate.priority||(priority===candidate.priority&&a>=candidate.at))){
+      candidate={...cue,age:t-a,at:a,duration:d,priority};
+    }
+  }
+  // A landmark remains visible across its subtitle chunk, even when the approximate
+  // word cue starts slightly late; manually moved/deleted cues are respected.
+  if(e&&(!candidate||candidate.priority<4)){
+    const words=norm(e.text).match(/[a-z0-9]+/g)||[];
+    const chunk=norm(captionChunk(e,t));
+    const local=cues.filter(cue=>!cue.manual&&rows[cue.row]===e&&
+      (String(cue.type||'').startsWith('pyramid')||['stone','gems'].includes(cue.type))&&
+      cue.word&&chunk.split(/[^a-z0-9]+/).includes(cue.word));
+    if(local.length){
+      const cue=local.sort((a,b)=>Math.abs(cueTime(a)-t)-Math.abs(cueTime(b)-t))[0];
+      if(!candidate||candidate.id!==cue.id){
+        candidate={...cue,age:Math.max(.18,t-cueTime(cue)),at:cueTime(cue),duration:cueDuration(cue),priority:2};
+      }
     }
   }
   return candidate;
+}
+
+
+const vignetteCache=new Map();
+
+function vignetteType(cue){
+  const custom=norm(cue.name||'');
+  if(cue.type)return cue.type;
+  if(/piramide/.test(custom))return /gran|grande/.test(custom)?'pyramid-large':/escalon/.test(custom)?'pyramid-step':/piramides/.test(custom)?'pyramid-group':'pyramid';
+  if(/piedra|cantera|roca/.test(custom))return 'stone';
+  const exact=Object.entries(cueAliases).find(([k,aliases])=>k===custom||aliases.includes(custom));
+  return exact?.[0]||custom;
+}
+
+function vignetteArt(type,symbol){
+  const key=type+'|'+symbol;
+  if(vignetteCache.has(key))return vignetteCache.get(key);
+  const canvas=document.createElement('canvas');
+  canvas.width=440;canvas.height=300;
+  const g=canvas.getContext('2d');
+  g.translate(220,150);
+  g.lineJoin='round';g.lineCap='round';
+  function poly(points,fill,stroke='#3e3026',width=2.3){
+    g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();
+    g.fillStyle=fill;g.fill();
+    if(stroke){g.strokeStyle=stroke;g.lineWidth=width;g.stroke();}
+  }
+  function line(points,stroke,width=2){
+    g.beginPath();points.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));
+    g.strokeStyle=stroke;g.lineWidth=width;g.stroke();
+  }
+  function oval(x,y,rx,ry,fill,stroke=null,width=2){
+    g.beginPath();g.ellipse(x,y,rx,ry,0,0,Math.PI*2);g.fillStyle=fill;g.fill();
+    if(stroke){g.strokeStyle=stroke;g.lineWidth=width;g.stroke();}
+  }
+  function rect(x,y,w,h,color){g.fillStyle=color;g.fillRect(x,y,w,h);}
+  function shadow(x=0,y=75,rx=142,ry=28){
+    const grad=g.createRadialGradient(x,y,0,x,y,rx);
+    grad.addColorStop(0,'rgba(30,20,15,.65)');grad.addColorStop(1,'rgba(30,20,15,0)');
+    g.save();g.translate(x,y);g.scale(1,ry/rx);oval(0,0,rx,rx,grad);g.restore();
+  }
+  function block(x,y,w,h,d,colors=['#d9c49b','#a58d65','#f0d9aa']){
+    poly([[x,y],[x+w,y+h*.33],[x+w,y+h],[x,y+h*.67]],colors[0]);
+    poly([[x+w,y+h*.33],[x+w+d,y+h*.33-d*.55],[x+w+d,y+h-d*.55],[x+w,y+h]],colors[1]);
+    poly([[x,y],[x+d,y-d*.55],[x+w+d,y+h*.33-d*.55],[x+w,y+h*.33]],colors[2]);
+    line([[x+5,y+5],[x+w-5,y+h*.33+5]],'rgba(255,248,211,.5)',1.5);
+  }
+  function pyramid(x,y,scale,stepped=false){
+    g.save();g.translate(x,y);g.scale(scale,scale);
+    shadow(0,44,121,25);
+    if(stepped){
+      const levels=6;
+      for(let i=0;i<levels;i++){
+        const k=1-i*.135,xx=90*k,yy=31*k,base=41-i*22;
+        poly([[-xx,base], [0,base+yy],[0,base+yy-20],[-xx,base-20]],'#c6a46b');
+        poly([[0,base+yy],[xx,base-7],[xx,base-27],[0,base+yy-20]],'#826343');
+        poly([[-xx,base-20],[0,base-20+yy],[xx,base-27],[0,base-20-yy]],'#e5c48a');
+        for(let j=1;j<5;j++){const f=j/5;line([[-xx*(1-f),base+yy*f-19],[-xx*(1-f),base+yy*f]],'#947343',1);}
+        line([[-xx+1,base-19],[0,base+yy-19],[xx-1,base-26]],'#f4d9a3',2);
+      }
+    }else{
+      const peak=[-10,-119],left=[-112,49],front=[12,91],right=[116,41];
+      poly([peak,left,front],'#ddbc80','#5b4430',2.7);
+      poly([peak,front,right],'#a17a4b','#5b4430',2.7);
+      line([peak,front],'#f5d9a0',3);
+      const lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+      for(let i=1;i<=11;i++){
+        const t=i/12,a=lerp(peak,left,t),b=lerp(peak,front,t),d=lerp(peak,right,t);
+        line([a,b],'#b28d5d',1.6);line([b,d],'#725436',1.6);
+        const prev=(i-1)/12,amt=Math.max(1,i);
+        for(let j=1;j<amt;j++){
+          const f=(j+(i%2)*.35)/amt;if(f>=1)continue;
+          const a0=lerp(lerp(peak,left,prev),lerp(peak,front,prev),f),a1=lerp(a,b,f);
+          line([a0,a1],'#b28c58',1.1);
+          line([lerp(lerp(peak,front,prev),lerp(peak,right,prev),f),lerp(b,d,f)],'#795b3b',1);
+        }
+      }
+      poly([peak,lerp(peak,left,.12),lerp(peak,front,.12)],'#f4dca5',null);
+    }
+    g.restore();
+  }
+  function jar(x,y,k=1,col='#c88d58'){
+    g.save();g.translate(x,y);g.scale(k,k);
+    oval(0,40,28,8,'rgba(42,24,13,.3)');
+    poly([[-15,-40],[15,-40],[14,-17],[30,4],[26,31],[14,42],[-15,42],[-28,30],[-30,4],[-14,-17]],col);
+    oval(0,-40,16,6,'#eac08d','#5c402d');oval(0,-40,10,3,'#6d4631');
+    line([[-16,-13],[-25,1],[-23,24],[-14,31]],'#f4c993',3);
+    line([[-29,7],[0,13],[29,7]],'#8e5b3f',4);
+    g.restore();
+  }
+  function coin(x,y,r=15){
+    oval(x,y+4,r,r*.56,'#926026','#62421e');
+    oval(x,y,r,r*.56,'#edc45d','#6f4b24');
+    oval(x,y,r*.67,r*.36,'#dba537','#fff0a6',1.5);
+  }
+  function log(x,y,k=1){
+    g.save();g.translate(x,y);g.scale(k,k);
+    poly([[-80,-10],[-21,-31],[75,8],[76,33],[19,53],[-80,13]],'#95623d');
+    poly([[-80,-10],[-21,-31],[75,8],[19,29]],'#bc8b54');
+    oval(47,30,30,22,'#e8ba7d','#674328');
+    oval(47,30,18,13,'#c58e58','#926235');oval(47,30,7,5,'#976232');
+    line([[-68,-2],[15,34]],'#6f472c',2);line([[-55,-15],[32,17]],'#e4b67c',2);
+    g.restore();
+  }
+  if(type==='pyramid-step'){pyramid(0,-2,1.28,true);}
+  else if(type==='pyramid-group'){pyramid(-83,-24,.75);pyramid(78,-24,.7);pyramid(-3,21,.93);}
+  else if(type==='pyramid-large'){pyramid(0,0,1.18);}
+  else if(type==='pyramid'||type==='escalones'){pyramid(0,0,1.05,type==='escalones');}
+  else if(type==='stone'||type==='cantera'){
+    shadow(0,75,154,32);
+    block(-135,14,86,45,42);block(-26,28,90,47,42);block(76,10,55,40,30);
+    block(-86,-31,83,54,41,['#bfb5a0','#857b69','#e4d9bf']);
+    block(7,-13,85,52,45);block(-27,-66,82,55,42,['#d1b78a','#98784e','#f2d9aa']);
+    line([[-43,-40],[-28,-30],[-33,-18]],'#84704e',2);
+  }else if(type==='gems'){
+    shadow();
+    for(const [x,y,k,col] of [[-80,22,1,'#29988e'],[24,26,1.3,'#156a9d'],[77,-15,.85,'#9b4d5e'],[-19,-43,.9,'#4aaa91']]){
+      g.save();g.translate(x,y);g.scale(k,k);
+      poly([[-40,-13],[-20,-39],[19,-39],[40,-13],[0,39]],col);
+      poly([[-40,-13],[0,-13],[0,39]],'#b6dcd0',null);
+      poly([[0,-13],[40,-13],[0,39]],'#31556a',null);poly([[-20,-39],[19,-39],[0,-13]],'#d8f5e6',null);
+      line([[-40,-13],[40,-13]],'#d5f3e7',2);g.restore();
+    }
+  }else if(type==='barco'||type==='rio'||type==='agua'){
+    shadow(0,71,155,23);
+    for(let i=0;i<4;i++){const y=54+i*14;line([[-155+i*13,y],[-110,y-7],[-70,y+1],[-22,y-6],[30,y+3],[80,y-5],[145-i*9,y]],i%2?'#89c0bd':'#427e86',5);}
+    if(type==='barco'){
+      poly([[-148,15],[-105,38],[97,27],[150,-4],[115,55],[56,73],[-85,65],[-126,43]],'#9a5d36');
+      poly([[-148,15],[-103,10],[100,1],[150,-4],[97,27],[-105,38]],'#e9b675');
+      line([[-126,37],[-80,51],[90,42],[128,21]],'#e8ab63',3);
+      line([[-6,28],[-6,-112]],'#784b2b',7);line([[-86,-84],[89,-84]],'#704a30',5);
+      poly([[-84,-83],[87,-83],[66,9],[-68,15]],'#ead9a8','#75603f',2);
+      poly([[1,-82],[87,-83],[66,9],[0,12]],'#ceb27b',null);
+      line([[-74,-55],[74,-55]],'#b99159',2);line([[0,-81],[0,10]],'#ab8b57',1.5);
+      line([[-88,-85],[-131,18]],'#72533b',2);line([[89,-85],[133,6]],'#76533b',2);
+      poly([[-6,-115],[29,-106],[-6,-97]],'#a4553c');
+    }else{
+      for(let i=0;i<3;i++)line([[-135+i*17,-35+i*24],[-85,-42+i*24],[-38,-30+i*24],[18,-42+i*24],[70,-30+i*24],[130-i*15,-35+i*24]],'#91c7c0',6);
+    }
+  }else if(type==='oro'||type==='impuestos'||type==='comercio'||type==='alimento'){
+    shadow(0,74,145,24);
+    block(-113,23,126,52,56,['#a7723d','#70472c','#d3a66b']);
+    line([[-113,45],[13,85],[69,54]],'#50351f',4);
+    for(let i=0;i<7;i++){coin(-90+i*20,30+(i%2)*8,17);coin(-81+i*17,12+(i%3)*5,16);}
+    if(type==='comercio'||type==='alimento'){jar(76,8,1.25);jar(-39,-37,.75,'#ba7450');}
+    else {for(let i=0;i<4;i++){coin(58+i*12,53-i*4,19);coin(64+i*12,41-i*4,19);}}
+  }else if(type==='rey'||type==='dioses'){
+    shadow(0,69,112,20);
+    poly([[-65,61],[-60,-12],[-39,-57],[-20,-90],[21,-90],[41,-57],[60,-12],[65,61],[27,80],[-27,80]],'#d8b15c');
+    poly([[-64,38],[-58,-12],[-39,-57],[-20,-90],[-26,61]],'#285c7c');
+    poly([[64,38],[58,-12],[39,-57],[20,-90],[26,61]],'#285c7c');
+    for(let i=0;i<4;i++){line([[-54+i*8,-20-i*16],[-62+i*12,52]],'#e6c267',4);line([[54-i*8,-20-i*16],[62-i*12,52]],'#e6c267',4);}
+    oval(0,-6,29,39,'#ba885a','#6a4831');
+    line([[-15,-13],[-7,-16],[0,-12]],'#4d392b',2);line([[7,-16],[15,-13]],'#4d392b',2);
+    line([[0,-10],[-3,3],[3,5]],'#7f563d',2);
+    poly([[-25,31],[0,46],[25,31],[22,54],[0,66],[-22,54]],'#335d78');
+    poly([[-23,-92],[0,-109],[24,-92],[9,-77],[-9,-77]],'#f2d47d');
+  }else if(['madera','lena','cedro'].includes(type)){
+    shadow();log(-58,13,.93);log(44,21,.95);log(-11,-32,1);
+  }else if(['trigo','cereal','lino','pan'].includes(type)){
+    shadow(0,75,120,21);
+    for(let j=0;j<8;j++){
+      const x=-75+j*21,y=-70+(j%3)*17;
+      line([[x*.5,65],[x,y]],'#96653a',3);
+      for(let i=0;i<5;i++){oval(x-7,y+i*13,8,4,'#d4ad57','#8e6635',1);oval(x+7,y+i*13+5,8,4,'#ebcd78','#8e6635',1);}
+    }
+    poly([[-49,31],[46,31],[37,48],[-37,48]],'#b87942');
+    if(type==='pan'){oval(56,62,57,22,'#bd8040','#704c31');line([[22,48],[35,65]],'#f3d09c',4);line([[48,43],[61,62]],'#f3d09c',4);}
+  }else if(['casa','arquitectura','puente','fortaleza','castillo'].includes(type)){
+    shadow();block(-113,37,175,48,65);
+    block(-74,-25,118,82,49,['#c4ac80','#94734d','#e5cca0']);
+    poly([[-82,-29],[-29,-59],[102,-17],[44,9]],'#d9b880');
+    poly([[-25,20],[4,30],[4,72],[-25,62]],'#5d4636');
+    if(type==='arquitectura'||type==='fortaleza'){
+      for(let i=0;i<3;i++){block(-72+i*45,5+i*13,18,56,10,['#e6c794','#a1845c','#f4d6a1']);}
+      poly([[-88,-24],[43,15],[43,-6],[-88,-45]],'#ddbd85');
+    }
+  }else if(['vasija','marfil','papiro','jeroglificos'].includes(type)){
+    shadow();jar(-54,14,1.2);jar(51,28,.9,'#aa724b');
+    if(type==='papiro'||type==='jeroglificos'){
+      poly([[-16,-64],[85,-49],[66,61],[-36,43]],'#dec28c');
+      for(let i=0;i<5;i++){line([[-3,-44+i*18],[54,-36+i*18]],'#9a7445',3);}
+      oval(33,-54,52,9,'#f2d59b','#805c3d');
+    }
+  }else if(type==='fuego'){
+    shadow(0,65,90,18);log(0,40,.7);
+    poly([[-50,40],[-60,-7],[-24,12],[-15,-73],[19,-24],[43,-105],[63,-12],[55,42]],'#bb6232');
+    poly([[-24,43],[-25,5],[0,-39],[31,14],[39,43]],'#eec45d','#a65832');
+  }else if(type==='herramientas'||type==='herramienta'){
+    shadow();line([[-82,68],[35,-65]],'#765233',17);line([[-82,68],[35,-65]],'#d09c62',10);
+    poly([[-3,-75],[50,-95],[95,-48],[43,-15]],'#969b8e','#444438',3);
+    line([[83,64],[-35,-59]],'#875d3d',16);line([[83,64],[-35,-59]],'#cf9c67',9);
+    poly([[-92,-58],[-47,-99],[13,-51],[-26,-18]],'#b7b7a3','#484a3e',3);
+  }else{
+    shadow(0,66,105,21);
+    g.font='124px system-ui';g.textAlign='center';g.textBaseline='middle';
+    g.fillText(symbol||'✦',0,-4);
+  }
+  vignetteCache.set(key,canvas);
+  return canvas;
+}
+
+function drawVignette(cue){
+  const type=vignetteType(cue),art=vignetteArt(type,cue.v);
+  const h=H*clamp(num('vignetteSize')||23,12,34)/100;
+  const pulse=.91+.09*Math.min(1,Math.max(0,cue.age)/.2);
+  const w=h*art.width/art.height;
+  const label=String(cue.name||'');
+  c.save();
+  c.globalAlpha=Math.min(1,.6+Math.max(0,cue.age)*3);
+  c.translate(W*.5+(type==='barco'?Math.sin(Math.min(1,cue.age/cue.duration)*Math.PI-.5)*W*.023:0),H*.46+Math.sin(cue.age*2.2)*3);
+  c.scale(pulse,pulse);
+  c.drawImage(art,-w/2,-h/2,w,h);
+  c.textAlign='center';c.textBaseline='middle';
+  c.font='bold '+Math.round(H*.025)+'px system-ui';
+  c.lineJoin='round';c.strokeStyle='rgba(25,19,15,.94)';c.lineWidth=7;
+  c.fillStyle='#fff1d3';
+  c.strokeText(label,0,h*.47);c.fillText(label,0,h*.47);
+  c.restore();
 }
 
 function draw(t){
@@ -1862,37 +2194,7 @@ function draw(t){
   }
 
   const em=currentEmoji(e,q.t);
-
-  if(em){
-
-    c.save();
-
-    c.translate(
-      W-285+(em.v==='⛵'?clamp(em.age/em.duration,0,1)*130-65:0),
-      160+Math.sin(em.age*4)*12
-    );
-
-    c.textAlign='center';
-
-    c.font='88px system-ui';
-
-    c.fillText(em.v,0,0);
-
-    c.font='bold 30px system-ui';
-
-    c.fillStyle='#fff';
-
-    c.strokeStyle='#17121c';
-
-    c.lineWidth=8;
-
-    c.strokeText(em.name,0,43);
-
-    c.fillText(em.name,0,43);
-
-    c.restore();
-
-  }
+  if(em)drawVignette(em);
 
 }
 
@@ -2078,6 +2380,7 @@ async function start(record,full=false,override=0){
     ]);
 
     draw(beginAt);
+    const voiceBuffers=await prepareVoiceBuffers();
 
     if(record){
 
@@ -2149,7 +2452,8 @@ async function start(record,full=false,override=0){
 
     }
 
-    clock=ac.currentTime;
+    clock=ac.currentTime+.05;
+    scheduleVoices(voiceBuffers);
 
     running=true;
 
@@ -2159,6 +2463,7 @@ async function start(record,full=false,override=0){
 
     setStatus(e.message);
 
+    stopScheduledVoices();
     locked=false;
 
     lockUI(false);
@@ -2325,6 +2630,7 @@ async function finish(manual){
   running=false;
 
   cancelAnimationFrame(raf);
+  stopScheduledVoices();
 
   Object.keys(ids).forEach(pause);
 
@@ -2548,25 +2854,7 @@ function exportSRT(){
 
     if(r.who==='N'&&!$('subN').checked)continue;
 
-    const words=r.text.split(/\s+/);
-
-    const count=Math.max(
-      1,Math.ceil(words.length/clamp(Math.round(num("subWords")||6),3,10))
-    );
-
-    for(let j=0;j<count;j++){
-
-      const a=r.a+(r.b-r.a)*j/count;
-
-      const b=r.a+(r.b-r.a)*(j+1)/count;
-
-      const text=words.slice(
-
-        Math.floor(j*words.length/count),
-
-        Math.floor((j+1)*words.length/count)
-
-      ).join(' ');
+    for(const {a,b,text} of captionParts(r)){
 
       for(const s of sections(a,b)){
 
@@ -2918,7 +3206,7 @@ $('restore').onchange=async()=>{
 
     renderRows();
     updateIntroInfo();
-    if(Array.isArray(p.cues)){cues=p.cues;renderCues();}else buildCues(false);
+    if(Array.isArray(p.cues)){cues=p.cues;if(cues.some(x=>x.word&&!x.type))buildCues(true);else renderCues();}else buildCues(false);
 
     $('editStatus').textContent=
 
