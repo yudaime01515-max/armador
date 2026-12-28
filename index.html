@@ -340,6 +340,8 @@ Mostrar también los subtítulos del narrador
 </div>
 
 <button id="preview">▶ Ver prueba</button>
+<button id="jumpIntro" class="secondary">▶ Ver intro AHORA</button>
+<div id="introReady" class="status">Sin archivo de intro seleccionado.</div>
 
 <button id="stop" class="secondary">⏹ Parar</button>
 
@@ -1061,9 +1063,15 @@ function updateIntroInfo(){
   if(!rows.length){$('introInfo').textContent='Primero se muestra el gameplay y empieza la historia. La intro se ubicará al terminar una intervención.';return;}
   const p=introPlacement();
   const at=p.at.toFixed(1)+' s ('+stamp(p.at)+')';
-  const d=loaded.i&&Number.isFinite($('i').duration)?$('i').duration:0;
+  const d=introDuration();
+  $('introReady').textContent=d?'Intro cargada: '+loaded.i.name+' · entrada '+stamp(p.at)+' · duración '+d.toFixed(1)+' s.':'La intro no está cargada. Selecciona su video en Intro opcional.';
   const message=p.row?'Después de '+(p.row.who==='P'?'Rinco':'Narrador')+': «'+p.row.text.slice(-75)+'».':p.automatic?'No se encontró un final de intervención cercano; revisa el punto propuesto.':'Posición manual.';
   $('introInfo').textContent='Intro en '+at+'. '+message+(d?' Para mostrarla completa en la muestra, duración mínima aproximada: '+Math.ceil(p.at+d+5)+' s.':' Carga el archivo de intro para incluirla.');
+}
+
+function introDuration(){
+  const d=$('i').duration;
+  return loaded.i&&Number.isFinite(d)&&d>0?d:0;
 }
 
 function getConfig(){
@@ -1074,7 +1082,7 @@ function getConfig(){
 
     embedded:!loaded.r&&$('embedded').checked,
 
-    intro:loaded.i?$('i').duration:0,
+    intro:introDuration(),
 
     at:introPlacement().at,
 
@@ -1964,7 +1972,7 @@ function frame(){
     draw(t);
     if(now-lastProgressAt>=220||t>=endAt){
       $('progress').value=clamp((t-beginAt)/Math.max(.01,endAt-beginAt),0,1);
-      setStatus((capture?'Grabando':'Vista previa')+' · '+stamp(t)+' / '+stamp(endAt));
+      setStatus((capture?'Grabando':'Vista previa')+' · '+stamp(t)+' / '+stamp(endAt)+(timeline(t).intro?' · REPRODUCIENDO INTRO':'') );
       lastProgressAt=now;
     }
   }
@@ -2028,6 +2036,7 @@ async function start(record,full=false,override=0){
     config=getConfig();
 
     const total=duration()+config.intro;
+    updateIntroInfo();
 
     beginAt=full?0:clamp(
       sec($('from').value)||0,
@@ -2913,17 +2922,36 @@ $('boatOpening').onchange=()=>{if($('boatOpening').checked&&!cues.some(x=>x.open
 $('boatDuration').onchange=renderCues;
 $('introMode').onchange=updateIntroInfo;
 $('introAt').onchange=updateIntroInfo;
+$('fI').addEventListener('change',()=>{
+  const f=$('fI').files[0];
+  $('introReady').textContent=f?'Intro seleccionada: '+f.name+'. Pulsa Leer y acomodar todo para cargarla.':'Sin archivo de intro seleccionado.';
+});
+$('jumpIntro').onclick=async()=>{
+  if(capture||stopping){setStatus('Termina primero la exportación actual.');return;}
+  if(running)await finish(true);
+  if(locked)return;
+  if(!$('fI').files[0]){setStatus('No hay archivo de intro. Selecciónalo en Intro opcional.');return;}
+  if(!rows.length){setStatus('Primero pulsa Leer y acomodar todo.');return;}
+  try{
+    await loadFiles();
+    updateIntroInfo();
+    const cfg=getConfig();
+    if(!cfg.intro)throw Error('La intro no tiene una duración válida. Revisa el archivo.');
+    $('from').value=String(cfg.at);
+    start(false,false,cfg.intro+2);
+  }catch(e){setStatus(e.message);}
+};
 $('previewIntro').onclick=async()=>{
   if(locked||running)return;
   if(!$('fI').files[0]){setStatus('Carga el vídeo de intro primero.');return;}
   if(!rows.length){setStatus('Pulsa Leer y acomodar todo primero.');return;}
-  try{await loadFiles();updateIntroInfo();const cfg=getConfig();$('from').value=String(Math.max(0,cfg.at-5));start(false,false,cfg.intro+10);}catch(e){setStatus(e.message);}
+  try{await loadFiles();updateIntroInfo();const cfg=getConfig();if(!cfg.intro)throw Error('No se pudo leer la duración de la intro.');$('from').value=String(Math.max(0,cfg.at-5));start(false,false,cfg.intro+10);}catch(e){setStatus(e.message);}
 };
 $('sampleWithIntro').onclick=async()=>{
   if(locked||running)return;
   if(!$('fI').files[0]){setStatus('Carga el vídeo de intro primero.');return;}
   if(!rows.length){setStatus('Pulsa Leer y acomodar todo primero.');return;}
-  try{await loadFiles();updateIntroInfo();const cfg=getConfig();$('from').value='0:00';$('sample').value=String(Math.ceil(cfg.at+cfg.intro+5));start(true);}catch(e){setStatus(e.message);}
+  try{await loadFiles();updateIntroInfo();const cfg=getConfig();if(!cfg.intro)throw Error('No se pudo leer la duración de la intro.');$('from').value='0:00';$('sample').value=String(Math.ceil(cfg.at+cfg.intro+5));start(true);}catch(e){setStatus(e.message);}
 };
 $('analyse').onclick=analyse;
 
