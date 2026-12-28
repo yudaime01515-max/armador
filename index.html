@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Armador de Video</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#120e22;color:#eee;max-width:900px;margin:auto;padding:16px}
+.c{background:#1c1733;border:1px solid #3a3166;border-radius:14px;padding:16px;margin:14px 0}
+h2{font-size:17px;margin:0 0 10px}
+label{display:block;margin:8px 0 3px;font-size:14px}
+input,textarea{background:#0e0b1a;color:#eee;border:1px solid #3a3166;border-radius:8px;padding:7px;font:inherit}
+textarea{width:100%;box-sizing:border-box;min-height:70px}
+button{background:#f5d38a;color:#201800;border:0;border-radius:8px;padding:10px 14px;font-weight:700;cursor:pointer;margin:4px 4px 4px 0}
+canvas{width:100%;background:#000;border-radius:10px}
+td{padding:4px;font-size:13px;vertical-align:top}td input{width:65px}
+a{color:#8ee8d0;display:block;margin:6px 0}
+</style>
+</head>
+<body>
+<h1>Armador de Video</h1>
+
+<div class="c"><h2>1. Tus archivos</h2>
+<label>Gameplay (mp4). Si pesa mucho y Chrome no lo abre, sube aquí una copia ligera; el original va en la entrega.</label><input type="file" id="fG" accept="video/*">
+<label>Narrador (el v002)</label><input type="file" id="fN" accept="audio/*">
+<label>Playtypus (el v002)</label><input type="file" id="fP" accept="audio/*">
+<label>Diálogos (txt)</label><input type="file" id="fT" accept=".txt">
+<label>Intro (opcional)</label><input type="file" id="fI" accept="video/*">
+<br><button onclick="analizar()">Leer y acomodar todo</button>
+<div id="msg"></div></div>
+
+<div class="c"><h2>2. Revisa los tiempos</h2>
+<p>"Entra en" es el segundo del audio del narrador. "Desde" y "Hasta" son el corte del audio del playtypus.</p>
+<table id="tabla"></table>
+<label>Intro: entra en el segundo del narrador</label><input id="tIntro" type="number" step="0.1" value="40"></div>
+
+<div class="c"><h2>3. Correcciones de ella (cambiar gameplay)</h2>
+<p>Una por línea. Ejemplo: <b>1:20-2:00 5:10</b> (del 1:20 al 2:00 del video, mostrar el gameplay desde el 5:10). Para mover audios usa la tabla de arriba.</p>
+<textarea id="corr"></textarea></div>
+
+<div class="c"><h2>4. Ver y armar</h2>
+<canvas id="cv" width="1280" height="720"></canvas>
+<label>Ver desde (minuto:segundo)</label><input id="desde" value="0:00">
+<button onclick="reproducir(false)">Ver prueba</button>
+<button onclick="reproducir(true)">Armar mi video</button>
+<button onclick="parar()">Parar</button>
+<button onclick="editables()">Sacar editables</button>
+<div id="estado"></div><div id="salidas"></div></div>
+
+<video id="vg" muted playsinline preload="auto" style="position:fixed;left:-9999px;width:320px;height:180px"></video>
+<video id="vi" playsinline preload="auto" style="position:fixed;left:-9999px;width:320px;height:180px"></video>
+
+<script>
+const $=id=>document.getElementById(id);
+let sinVideo=false,ctx,destino,N,P,items=[],frases=[],largoTexto=1,timer,fuentes=[],rec;
+
+const reloj=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+const seg=t=>t.trim().split(':').reduce((a,b)=>a*60+ +b,0);
+
+function audioCtx(){
+  if(ctx)return;
+  ctx=new AudioContext();
+  destino=ctx.createMediaStreamDestination();
+  const s=ctx.createMediaElementSource($('vi'));
+  s.connect(ctx.destination);s.connect(destino);
+}
+
+function silencios(buf,min){
+  const d=buf.getChannelData(0),paso=Math.floor(buf.sampleRate*0.02),e=[];
+  for(let i=0;i<d.length;i+=paso){
+    let s=0;const f=Math.min(i+paso,d.length);
+    for(let j=i;j<f;j++)s+=d[j]*d[j];
+    e.push(Math.sqrt(s/(f-i)));
+  }
+  const um=[...e].sort((a,b)=>a-b)[Math.floor(e.length*0.95)]*0.06;
+  const r=[];let ini=null;
+  e.forEach((v,i)=>{
+    if(v<um){if(ini===null)ini=i}
+    else if(ini!==null){
+      const a=ini*0.02,b=i*0.02;
+      if(b-a>=min&&ini>0)r.push({a,b,m:(a+b)/2,l:b-a});
+      ini=null;
+    }
+  });
+  return r;
+}
+
+async function analizar(){
+  if(!$('fG').files[0]||!$('fN').files[0]||!$('fP').files[0]||!$('fT').files[0]){
+    $('msg').textContent='Faltan archivos: gameplay, narrador, playtypus y diálogos.';return;
+  }
+  audioCtx();
+  $('msg').textContent='Escuchando los audios...';
+  try{
+    N=await ctx.decodeAudioData(await $('fN').files[0].arrayBuffer());
+    P=await ctx.decodeAudioData(await $('fP').files[0].arrayBuffer());
+    const texto=await $('fT').files[0].text();
+    $('msg').textContent='Cargando el gameplay (pesa varios gigas, paciencia)...';
+    $('vg').src=URL.createObjectURL($('fG').files[0]);
+    sinVideo=false;
+    await new Promise(ok=>{
+      $('vg').onloadeddata=ok;
+      $('vg').onerror=()=>{sinVideo=true;ok()};
+      setTimeout(()=>{if(!$('vg').videoWidth){sinVideo=true;ok()}},60000);
+    });
+    if($('fI').files[0])$('vi').src=URL.createObjectURL($('fI').files[0]);
+
+    let pos=0;const patos=[];frases=[];
+    for(let l of texto.split('\n')){
+      l=l.replace(/\[.*?\]/g,'').trim();
+      if(!l||l.startsWith('"Se busca')||l.startsWith('Duración'))continue;
+      if(l.startsWith('PLAYTYPUS'))patos.push({txt:l.slice(9).trim(),pos});
+      else for(const f of l.match(/[^.!?]+[.!?]*/g)||[]){
+        if(f.trim().length<2)continue;
+        frases.push({txt:f.trim(),pos});pos+=f.length;
+      }
+    }
+    largoTexto=pos;
+
+    const pausas=silencios(N,0.25);
+    const cortes=silencios(P,0.3).sort((a,b)=>b.l-a.l).slice(0,patos.length-1).sort((a,b)=>a.m-b.m);
+    const bordes=[0,...cortes.map(c=>c.m),P.duration];
+    items=patos.map((p,i)=>{
+      const meta=p.pos/largoTexto*N.duration;
+      let mejor=meta,punt=1e9;
+      for(const s of pausas){
+        const x=Math.abs(s.m-meta)-s.l*4;
+        if(Math.abs(s.m-meta)<8&&x<punt){punt=x;mejor=s.m}
+      }
+      return{txt:p.txt,at:+mejor.toFixed(1),de:+(bordes[i]||0).toFixed(1),a:+(bordes[i+1]||P.duration).toFixed(1)};
+    });
+    pintarTabla();
+    $('msg').textContent='Listo: '+items.length+' intervenciones. Escúchalas y corrige las que no caigan bien.'+
+      (sinVideo?' OJO: Chrome no pudo abrir el gameplay, así que no habrá imagen. Sí puedes sacar los editables (narrador, playtypus, subtítulos y guía de montaje). Para ver y armar video, sube una copia ligera del gameplay en el campo de arriba y toca Leer otra vez.':'');
+  }catch(e){$('msg').textContent='No pude leer un archivo: '+e.message}
+}
+
+function pintarTabla(){
+  $('tabla').innerHTML='<tr><td>Frase</td><td>Entra en</td><td>Desde</td><td>Hasta</td><td></td></tr>'+
+  items.map((x,i)=>'<tr><td>'+(i+1)+'. '+x.txt+'</td>'+['at','de','a'].map(k=>
+    '<td><input type="number" step="0.1" value="'+x[k]+'" onchange="items['+i+'].'+k+'=+this.value"></td>').join('')+
+    '<td><button onclick="oir('+i+')">▶</button></td></tr>').join('');
+}
+
+function oir(i){
+  ctx.resume();
+  const s=ctx.createBufferSource();s.buffer=P;s.connect(ctx.destination);
+  s.start(0,items[i].de,Math.max(0.1,items[i].a-items[i].de));
+}
+
+function linea(){
+  const ev=items.map(x=>({tipo:'P',at:x.at,de:x.de,dur:Math.max(0,x.a-x.de),txt:x.txt}));
+  if($('fI').files[0]&&$('vi').duration)ev.push({tipo:'I',at:+$('tIntro').value,dur:$('vi').duration});
+  ev.sort((a,b)=>a.at-b.at);
+  const L=[];let t=0,prev=0;
+  const narr=hasta=>{
+    hasta=Math.min(Math.max(hasta,prev),N.duration);
+    if(hasta>prev){L.push({tipo:'N',t,de:prev,dur:hasta-prev});t+=hasta-prev;prev=hasta}
+  };
+  for(const e of ev){narr(e.at);L.push({...e,t});t+=e.dur+0.2}
+  narr(N.duration);
+  return{L,total:t+1};
+}
+
+function correcciones(){
+  return $('corr').value.split('\n').map(l=>l.match(/([\d:]+)\s*-\s*([\d:]+)\s+([\d:]+)/))
+    .filter(Boolean).map(m=>({a:seg(m[1]),b:seg(m[2]),src:seg(m[3])}));
+}
+
+async function reproducir(grabar){
+  try{ await reproducir2(grabar) }
+  catch(e){ $('estado').textContent='Falló: '+e.message+'. Mándame una captura de este mensaje.'; parar() }
+}
+async function reproducir2(grabar){
+  if(!N){$('estado').textContent='Primero toca "Leer y acomodar todo".';return}
+  if(!$('vg').videoWidth){$('estado').textContent='Sin imagen: Chrome no abrió el gameplay. Usa Sacar editables, o sube una copia ligera y toca Leer otra vez.';return}
+  $('estado').textContent='Arrancando...';
+  parar();await ctx.resume();
+  const {L,total}=linea(),ini=grabar?0:seg($('desde').value),cs=correcciones();
+  const vg=$('vg'),vi=$('vi'),g=$('cv').getContext('2d');
+  const fuente=t=>{
+    const c=cs.find(c=>t>=c.a&&t<c.b);
+    return (c?c.src+t-c.a:t)%vg.duration;
+  };
+  vg.currentTime=fuente(ini);
+  await new Promise(r=>{vg.onseeked=r;setTimeout(r,3000)});
+  await vg.play();
+  const t0=ctx.currentTime+0.3;
+  for(const s of L){
+    if(s.tipo==='I'||s.t+s.dur<=ini)continue;
+    const salto=Math.max(0,ini-s.t),f=ctx.createBufferSource();
+    f.buffer=s.tipo==='N'?N:P;
+    f.connect(ctx.destination);f.connect(destino);
+    f.start(t0+Math.max(0,s.t-ini),s.de+salto,s.dur-salto);
+    fuentes.push(f);
+  }
+  if(grabar){
+    const stream=$('cv').captureStream(30);
+    destino.stream.getAudioTracks().forEach(a=>stream.addTrack(a));
+    const tipo=['video/mp4;codecs=avc1.42E01F,mp4a.40.2','video/mp4','video/webm'].find(x=>MediaRecorder.isTypeSupported(x));
+    const partes=[];
+    rec=new MediaRecorder(stream,{mimeType:tipo,videoBitsPerSecond:5000000});
+    rec.ondataavailable=e=>partes.push(e.data);
+    rec.onstop=()=>link(new Blob(partes,{type:tipo}),'000_007_video.'+(tipo.includes('mp4')?'mp4':'webm'));
+    rec.start(1000);
+  }
+  let antes=null;
+  timer=setInterval(()=>{
+    const t=ini+Math.max(0,ctx.currentTime-t0);
+    const intro=L.find(s=>s.tipo==='I'&&t>=s.t&&t<s.t+s.dur);
+    if(intro&&vi.paused){vi.currentTime=t-intro.t;vi.play()}
+    if(!intro&&!vi.paused)vi.pause();
+    const c=cs.find(c=>t>=c.a&&t<c.b);
+    if(c!==antes){vg.currentTime=fuente(t);antes=c}
+    if(vg.ended){vg.currentTime=0;vg.play()}
+    const v=intro?vi:vg,k=Math.max(1280/v.videoWidth,720/v.videoHeight);
+    if(v.videoWidth)g.drawImage(v,(1280-v.videoWidth*k)/2,(720-v.videoHeight*k)/2,v.videoWidth*k,v.videoHeight*k);
+    $('estado').textContent=(grabar?'Armando ':'Viendo ')+reloj(t)+' de '+reloj(total);
+    if(t>=total)parar();
+  },33);
+}
+
+function parar(){
+  clearInterval(timer);
+  fuentes.forEach(f=>{try{f.stop()}catch(e){}});fuentes=[];
+  $('vg').pause();$('vi').pause();
+  if(rec&&rec.state!=='inactive')rec.stop();
+}
+
+function link(blob,nombre){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);a.download=nombre;a.textContent='Descargar '+nombre;
+  $('salidas').appendChild(a);
+}
+
+function wav(buf){
+  const d=buf.getChannelData(0),v=new DataView(new ArrayBuffer(44+d.length*2));
+  const s=(o,t)=>[...t].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+  s(0,'RIFF');v.setUint32(4,36+d.length*2,true);s(8,'WAVEfmt ');
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,buf.sampleRate,true);v.setUint32(28,buf.sampleRate*2,true);
+  v.setUint16(32,2,true);v.setUint16(34,16,true);s(36,'data');v.setUint32(40,d.length*2,true);
+  for(let i=0;i<d.length;i++)v.setInt16(44+i*2,Math.max(-1,Math.min(1,d[i]))*32767,true);
+  return new Blob([v],{type:'audio/wav'});
+}
+
+function srtHora(s){
+  const ms=Math.round(s*1000),p=(n,l=2)=>String(n).padStart(l,'0');
+  return p(Math.floor(ms/3600000))+':'+p(Math.floor(ms/60000)%60)+':'+p(Math.floor(ms/1000)%60)+','+p(ms%1000,3);
+}
+
+async function editables(){
+  if(!N)return;
+  $('salidas').querySelectorAll('.ed').forEach(e=>e.remove());
+  $('estado').textContent='Preparando editables...';
+  const {L,total}=linea();
+  for(const [tipo,buf,nombre] of [['N',N,'capa_narrador.wav'],['P',P,'capa_playtypus.wav']]){
+    const o=new OfflineAudioContext(1,Math.ceil(total*44100),44100);
+    for(const s of L.filter(s=>s.tipo===tipo)){
+      const f=o.createBufferSource();f.buffer=buf;f.connect(o.destination);f.start(s.t,s.de,s.dur);
+    }
+    link(wav(await o.startRendering()),nombre);
+  }
+  const salida=n=>{
+    const s=L.find(s=>s.tipo==='N'&&n>=s.de&&n<=s.de+s.dur);
+    return s?s.t+n-s.de:0;
+  };
+  const subs=frases.map((f,i)=>{
+    const a=f.pos/largoTexto*N.duration;
+    const b=(frases[i+1]?frases[i+1].pos:largoTexto)/largoTexto*N.duration;
+    const t=salida(a);return{t,f:t+(b-a),txt:f.txt};
+  }).concat(L.filter(s=>s.tipo==='P').map(s=>({t:s.t,f:s.t+s.dur,txt:s.txt})))
+    .sort((a,b)=>a.t-b.t);
+  link(new Blob([subs.map((s,i)=>(i+1)+'\n'+srtHora(s.t)+' --> '+srtHora(s.f)+'\n'+s.txt+'\n').join('\n')]),'subtitulos.srt');
+  const guia=L.map(s=>reloj(s.t)+'  '+({N:'Narrador',P:'Playtypus: '+s.txt,I:'INTRO (capa encima del gameplay)'})[s.tipo]).join('\n');
+  link(new Blob([guia+'\n\nCorrecciones de gameplay:\n'+$('corr').value]),'guia_de_montaje.txt');
+  $('estado').textContent='Editables listos. Descárgalos abajo.';
+}
+</script>
+</body>
+</html>
