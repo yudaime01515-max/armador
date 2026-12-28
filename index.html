@@ -353,6 +353,7 @@ Mostrar también los subtítulos del narrador
 <progress id="progress" value="0" max="1"></progress>
 
 <div id="status" class="status">Carga tus archivos para empezar.</div>
+<small id="captureInfo"></small>
 
 <div id="outputs"></div>
 
@@ -444,7 +445,7 @@ let capture=null;
 let config=null;
 let lastState=null;
 let lastGameSlot=null;
-let lastDrawAt=-Infinity;
+let nextDrawAt=null;
 let lastProgressAt=-Infinity;
 const playRequests={};
 const lastSeek={};
@@ -1782,7 +1783,7 @@ function currentEmoji(e,t){
 
 function draw(t){
   c.imageSmoothingEnabled=true;
-  c.imageSmoothingQuality='medium';
+  c.imageSmoothingQuality=capture?'high':'medium';
   c.fillStyle='#101018';
 
   c.fillRect(0,0,W,H);
@@ -1965,14 +1966,22 @@ function frame(){
   if(!running)return;
   const now=performance.now();
   const t=Math.min(endAt,timeNow());
-  // A 30 fps basta para la salida; evita el doble trabajo a 60 Hz.
-  if(now-lastDrawAt>=31||t>=endAt){
-    lastDrawAt=now;
+  const period=1000/30;
+  if(nextDrawAt===null)nextDrawAt=now;
+  // Calendario acumulativo: no descarta un fotograma cada vez que el reloj se adelanta.
+  if(now+1>=nextDrawAt||t>=endAt){
+    nextDrawAt+=period;
+    if(nextDrawAt<now-period)nextDrawAt=now+period;
     state(t,true);
     draw(t);
+    if(capture){
+      capture.frames++;
+      if(capture.frameTrack)capture.frameTrack.requestFrame();
+    }
     if(now-lastProgressAt>=220||t>=endAt){
       $('progress').value=clamp((t-beginAt)/Math.max(.01,endAt-beginAt),0,1);
       setStatus((capture?'Grabando':'Vista previa')+' · '+stamp(t)+' / '+stamp(endAt)+(timeline(t).intro?' · REPRODUCIENDO INTRO':'') );
+      if(capture&&t-beginAt>1){const rate=capture.frames/(t-beginAt);$('captureInfo').textContent='Captura en directo: '+rate.toFixed(1)+' fotogramas dibujados/s (objetivo: 30 fps).';}
       lastProgressAt=now;
     }
   }
@@ -2057,7 +2066,7 @@ async function start(record,full=false,override=0){
 
     lastState=null;
     lastGameSlot=null;
-    lastDrawAt=-Infinity;
+    nextDrawAt=null;
     lastProgressAt=-Infinity;
 
     state(beginAt,false,true);
@@ -2086,7 +2095,12 @@ async function start(record,full=false,override=0){
 
       }
 
-      const stream=cv.captureStream(30);
+      let stream=cv.captureStream(0);
+      let frameTrack=stream.getVideoTracks()[0];
+      if(!frameTrack||typeof frameTrack.requestFrame!=='function'){
+        stream.getTracks().forEach(t=>t.stop());
+        stream=cv.captureStream(30);frameTrack=null;
+      }
 
       for(const track of mix.stream.getAudioTracks()){
 
@@ -2107,7 +2121,7 @@ async function start(record,full=false,override=0){
       const chunks=[];
 
       capture={
-        rec,chunks,stream,
+        rec,chunks,stream,frameTrack,frames:0,
         name:full?'video-final':'muestra',
         mime
       };
@@ -2130,6 +2144,8 @@ async function start(record,full=false,override=0){
       };
 
       rec.start(500);
+      if(frameTrack)frameTrack.requestFrame();
+      $('captureInfo').textContent='Captura 1920 × 1080, objetivo 30 fps. Mantén la pestaña visible.';
 
     }
 
@@ -2261,7 +2277,9 @@ async function toMP4(blob){
 
       '-preset','veryfast',
 
-      '-crf','18',
+      '-crf',num('quality')>=24?'16':'18',
+      '-vf','fps=30',
+      '-fps_mode','cfr',
 
       '-pix_fmt','yuv420p',
 
@@ -2311,7 +2329,7 @@ async function finish(manual){
   Object.keys(ids).forEach(pause);
 
   const task=capture;
-
+  if(task){const elapsed=Math.max(.1,Math.min(endAt,timeNow())-beginAt);const rate=task.frames/elapsed;$('captureInfo').textContent='Captura: '+rate.toFixed(1)+' fotogramas dibujados/s · salida 1920 × 1080. '+(rate<25?'El equipo no alcanzó la velocidad objetivo; prueba con el archivo original y cierra otras tareas pesadas.':'');}
   capture=null;
 
   try{
