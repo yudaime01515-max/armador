@@ -144,11 +144,13 @@ El gameplay ya contiene todas las voces
 <input type="checkbox" id="embedded" checked>
 Rinco está incluido dentro del gameplay
 </label>
+<label><input type="checkbox" id="autoGreen" checked> Detectar y eliminar automáticamente la franja verde del borde derecho</label>
+<small id="greenInfo">Recorte automático activo.</small>
 
 <div class="grid">
 
 <div>
-<label>Inicio de la franja derecha (%)</label>
+<label>Inicio manual de la franja derecha (%)</label>
 <input id="cropX" type="number" value="83" min="1" max="99">
 </div>
 
@@ -318,6 +320,9 @@ Mostrar también los subtítulos del narrador
 <label>Duración de la muestra en segundos</label>
 <input id="sample" type="number" min="1" value="30">
 </div>
+<div><label>Calidad de salida MP4 (1080p)</label><select id="quality"><option value="10">10 Mbps · equipos lentos</option><option value="16" selected>16 Mbps · alta calidad</option><option value="24">24 Mbps · calidad máxima</option></select></div>
+<div><label>Encuadre del gameplay</label><select id="fit"><option value="contain" selected>Conservar imagen completa (sin zoom)</option><option value="cover">Llenar pantalla (recorta un poco)</option></select></div>
+<small id="sourceInfo"></small>
 
 </div>
 
@@ -397,10 +402,10 @@ const ids={
 };
 
 const settings=[
-  'mode','embedded','cropX','rx','ry','rw','rh',
+  'mode','embedded','autoGreen','cropX','rx','ry','rw','rh',
   'strength','soft','size','idleSize','talkX','talkY',
   'introAt','volG','volN','volP','corrections',
-  'drawings','subN','subSize','subWords','bubbleSize','script','from','sample'
+  'drawings','subN','subSize','subWords','bubbleSize','script','from','sample','quality','fit'
 ];
 
 let rows=[];
@@ -420,6 +425,17 @@ let endAt=0;
 let capture=null;
 let config=null;
 let lastState=null;
+let lastGameSlot=null;
+let lastDrawAt=-Infinity;
+let lastProgressAt=-Infinity;
+const playRequests={};
+const lastSeek={};
+const lastVolume={};
+const greenProbe=document.createElement('canvas');
+greenProbe.width=320;greenProbe.height=144;
+const greenCtx=greenProbe.getContext('2d',{willReadFrequently:true});
+let greenCache={};
+let keyCache=null;
 
 const clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
 
@@ -478,11 +494,11 @@ function volume(id,val){
 
   if(gains[id]){
 
-    gains[id].gain.setTargetAtTime(
-      clamp(val,0,1),
-      ac.currentTime,
-      .008
-    );
+    const target=clamp(val,0,1);
+    if(lastVolume[id]!==target){
+      lastVolume[id]=target;
+      gains[id].gain.setTargetAtTime(target,ac.currentTime,.008);
+    }
 
   }
 
@@ -563,10 +579,10 @@ async function loadFiles(){
   }
 
   if(!loaded.g){
-
     throw Error('Carga el gameplay original.');
-
   }
+  const gv=$('g');
+  $('sourceInfo').textContent='Resolución real del gameplay: '+gv.videoWidth+' × '+gv.videoHeight+' px.'+(gv.videoHeight<1080?' La fuente tiene menos de 1080p; exportar en Full HD no recupera el detalle original.':'');
 
 }
 
@@ -1133,47 +1149,27 @@ function pause(id){
 function sync(id,t,play,vol=0,force=false){
 
   if(!loaded[id])return;
-
   const el=$(id);
-
   const target=sourceTime(id,t);
-
   volume(id,vol);
-
-  if(force||Math.abs(el.currentTime-target)>.38){
-
-    if(!el.seeking||force){
-
-      try{
-
-        el.currentTime=target;
-
-      }catch{}
-
-    }
-
+  const now=performance.now();
+  const video=(id==='g'||id==='i');
+  // No buscar de nuevo en el video por cada cambio de subtítulo.
+  const drift=Math.abs(el.currentTime-target);
+  const resync=drift>(video?1.8:.8)&&now-(lastSeek[id]||0)>1800;
+  if((force||resync)&&(!el.seeking||force)&&drift>(force?.035:.8)){
+    try{el.currentTime=target;lastSeek[id]=now;}catch{}
   }
-
   if(play&&t<el.duration-.035){
-
-    if(el.paused){
-
+    if(el.paused&&!playRequests[id]){
+      playRequests[id]=true;
       el.play().catch(e=>{
-
-        if(running)setStatus(
-          'Error de reproducción: '+e.message
-        );
-
-      });
-
+        if(running&&e.name!=='AbortError')setStatus('Error de reproducción: '+e.message);
+      }).finally(()=>{playRequests[id]=false;});
     }
-
   }else if(!el.paused){
-
     el.pause();
-
   }
-
 }
 
 function state(t,play=true,force=false){
@@ -1186,15 +1182,17 @@ function state(t,play=true,force=false){
     'intro':
     e?rows.indexOf(e):'gap';
 
+  const gameSlot=q.intro?'intro':config.corrections.findIndex(x=>q.t>=x.a&&q.t<x.b);
+  const forceGame=force||lastGameSlot!==gameSlot;
+  lastGameSlot=gameSlot;
   force=force||lastState!==key;
-
   lastState=key;
 
   if(q.intro){
 
     for(const id of ['g','r','n','p'])pause(id);
 
-    sync('i',q.offset,play,1,force);
+    sync('i',q.offset,play,1,forceGame);
 
     return;
 
@@ -1215,7 +1213,7 @@ function state(t,play=true,force=false){
     gpos,
     play,
     mixed?1:num('volG')/100,
-    force
+    forceGame
   );
 
   if(loaded.r){
@@ -1285,7 +1283,7 @@ function cover(v,sx,sy,sw,sh,x=0,y=0,w=W,h=H){
 
   if(v.readyState<2||!sw||!sh)return;
 
-  const scale=Math.max(w/sw,h/sh);
+  const scale=(v===$('g')&&$('fit').value==='contain'?Math.min:Math.max)(w/sw,h/sh);
 
   const dw=sw*scale;
 
@@ -1308,6 +1306,56 @@ function cover(v,sx,sy,sw,sh,x=0,y=0,w=W,h=H){
 
   c.restore();
 
+}
+
+// Busca una franja de chroma uniforme y vertical próxima al borde derecho.
+// Analiza solo una copia muy pequeña del video para no cargar la reproducción.
+function greenEdge(pixels,width,height){
+  const yes=new Array(width).fill(false);
+  for(let x=Math.floor(width*.50);x<width;x++){
+    let green=0;
+    for(let y=1;y<height-1;y++){
+      const i=(y*width+x)*4,r=pixels[i],g=pixels[i+1],b=pixels[i+2];
+      if(g>130&&g-Math.max(r,b)>65&&g>Math.max(r,b)*1.5)green++;
+    }
+    yes[x]=green/(height-2)>=.67;
+  }
+  let right=-1;
+  for(let x=width-1;x>=Math.floor(width*.90);x--){
+    if(yes[x]){right=x;break;}
+  }
+  if(right<0)return null;
+  let left=right,hits=1,gap=0;
+  for(let x=right-1;x>=Math.floor(width*.50);x--){
+    if(yes[x]){left=x;hits++;gap=0;}
+    else if(++gap>2)break;
+  }
+  if(hits<3||hits/(right-left+1)<.8)return null;
+  return Math.max(.50,(left-2)/width);
+}
+
+function gameplayWidth(v){
+  const base=config.embedded?v.videoWidth*clamp(num('cropX'),1,99)/100:v.videoWidth;
+  if(!$('autoGreen').checked)return base;
+  const now=performance.now(),src=v.currentSrc;
+  if(greenCache.src!==src||Math.abs((greenCache.base||0)-base)>1){
+    greenCache={src,base,crop:base,checked:-Infinity,found:false};
+  }
+  if(!greenCache.found&&now-greenCache.checked>300&&!v.seeking){
+    greenCache.checked=now;
+    try{
+      greenCtx.drawImage(v,0,0,base,v.videoHeight,0,0,320,144);
+      const edge=greenEdge(greenCtx.getImageData(0,0,320,144).data,320,144);
+      if(edge!==null){
+        greenCache.crop=Math.max(1,Math.floor(base*edge));
+        greenCache.found=true;
+        $('greenInfo').textContent='Franja verde detectada y recortada automáticamente.';
+      }else{
+        $('greenInfo').textContent='Sin franja uniforme detectada en el borde del recorte actual.';
+      }
+    }catch{}
+  }
+  return greenCache.crop;
 }
 
 function cutCharacter(v,embedded){
@@ -1340,9 +1388,14 @@ function cutCharacter(v,embedded){
 
   const scale=Math.min(1,540/Math.max(w,h));
 
-  scratch.width=Math.max(1,Math.round(w*scale));
-
-  scratch.height=Math.max(1,Math.round(h*scale));
+  const tw=Math.max(1,Math.round(w*scale));
+  const th=Math.max(1,Math.round(h*scale));
+  const signature=[v.currentSrc,Math.round(x),Math.round(y),Math.round(w),Math.round(h),num('strength'),num('soft')].join('|');
+  if(keyCache&&keyCache.signature===signature&&Math.abs(v.currentTime-keyCache.t)<.024)return scratch;
+  if(v.seeking&&keyCache&&keyCache.signature===signature)return scratch;
+  if(scratch.width!==tw)scratch.width=tw;
+  if(scratch.height!==th)scratch.height=th;
+  sc.clearRect(0,0,tw,th);
 
   sc.drawImage(
     v,x,y,w,h,
@@ -1392,7 +1445,7 @@ function cutCharacter(v,embedded){
   }
 
   sc.putImageData(im,0,0);
-
+  keyCache={signature,t:v.currentTime};
   return scratch;
 
 }
@@ -1565,7 +1618,8 @@ function currentEmoji(e,t){
 }
 
 function draw(t){
-
+  c.imageSmoothingEnabled=true;
+  c.imageSmoothingQuality='medium';
   c.fillStyle='#101018';
 
   c.fillRect(0,0,W,H);
@@ -1586,9 +1640,7 @@ function draw(t){
 
   if(g.readyState>=2){
 
-    const width=config.embedded?
-      g.videoWidth*clamp(num('cropX'),1,99)/100:
-      g.videoWidth;
+    const width=gameplayWidth(g);
 
     cover(g,0,0,width,g.videoHeight);
 
@@ -1747,35 +1799,22 @@ function timeNow(){
 }
 
 function frame(){
-
   if(!running)return;
-
+  const now=performance.now();
   const t=Math.min(endAt,timeNow());
-
-  state(t,true);
-
-  draw(t);
-
-  $('progress').value=clamp(
-    (t-beginAt)/Math.max(.01,endAt-beginAt),
-    0,1
-  );
-
-  setStatus(
-    (capture?'Grabando':'Vista previa')+
-    ' · '+stamp(t)+' / '+stamp(endAt)
-  );
-
-  if(t>=endAt){
-
-    finish(false);
-
-    return;
-
+  // A 30 fps basta para la salida; evita el doble trabajo a 60 Hz.
+  if(now-lastDrawAt>=31||t>=endAt){
+    lastDrawAt=now;
+    state(t,true);
+    draw(t);
+    if(now-lastProgressAt>=220||t>=endAt){
+      $('progress').value=clamp((t-beginAt)/Math.max(.01,endAt-beginAt),0,1);
+      setStatus((capture?'Grabando':'Vista previa')+' · '+stamp(t)+' / '+stamp(endAt));
+      lastProgressAt=now;
+    }
   }
-
+  if(t>=endAt){finish(false);return;}
   raf=requestAnimationFrame(frame);
-
 }
 
 function lockUI(value){
@@ -1853,6 +1892,9 @@ async function start(record,full=false,override=0){
     }
 
     lastState=null;
+    lastGameSlot=null;
+    lastDrawAt=-Infinity;
+    lastProgressAt=-Infinity;
 
     state(beginAt,false,true);
 
@@ -1892,7 +1934,7 @@ async function start(record,full=false,override=0){
 
         mimeType:mime,
 
-        videoBitsPerSecond:6000000,
+        videoBitsPerSecond:clamp(num('quality')||16,10,24)*1000000,
 
         audioBitsPerSecond:160000
 
@@ -1930,8 +1972,6 @@ async function start(record,full=false,override=0){
     clock=ac.currentTime;
 
     running=true;
-
-    lastState=null;
 
     frame();
 
@@ -2055,9 +2095,9 @@ async function toMP4(blob){
 
       '-c:v','libx264',
 
-      '-preset','ultrafast',
+      '-preset','veryfast',
 
-      '-crf','21',
+      '-crf','18',
 
       '-pix_fmt','yuv420p',
 
