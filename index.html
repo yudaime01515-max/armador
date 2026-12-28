@@ -290,6 +290,15 @@ río=🌊
 herramientas=🛠️
 vacaciones=🏖️</textarea>
 
+<label><input type="checkbox" id="boatOpening" checked> Mostrar el barco navegando al comenzar (00:00)</label>
+<div class="grid"><div><label>Duración del barco inicial (segundos)</label><input id="boatDuration" type="number" min="1" max="15" step=".5" value="4"></div></div>
+<h3>Momentos exactos de cada viñeta</h3>
+<p>Los tiempos sugeridos usan la actividad de voz del audio y el guion, pero no son transcripción palabra por palabra. Ajusta los segundos si hace falta. «Marcar ahora» fija la viñeta justo al momento que escuchas durante una vista previa.</p>
+<button id="rebuildCues" class="secondary">Recalcular sugerencias</button>
+<button id="addCue" class="secondary">Añadir viñeta en una escena</button>
+<div id="cueStatus" class="status"></div>
+<div class="scroll" style="max-height:320px"><table><thead><tr><th>Viñeta / palabra</th><th>Segundo de aparición</th><th>Duración (s)</th><th>Acciones</th></tr></thead><tbody id="cueRows"></tbody></table></div>
+
 <label>
 <input id="subN" type="checkbox" checked>
 Mostrar también los subtítulos del narrador
@@ -405,10 +414,12 @@ const settings=[
   'mode','embedded','autoGreen','cropX','rx','ry','rw','rh',
   'strength','soft','size','idleSize','talkX','talkY',
   'introAt','volG','volN','volP','corrections',
-  'drawings','subN','subSize','subWords','bubbleSize','script','from','sample','quality','fit'
+  'drawings','subN','subSize','subWords','bubbleSize','boatOpening','boatDuration','script','from','sample','quality','fit'
 ];
 
 let rows=[];
+let cues=[];
+const speechProfiles={};
 let loaded={};
 let urls={};
 let ac=null;
@@ -632,8 +643,9 @@ function weight(t){
 
 }
 
-async function silences(file){
+async function silences(file,profileKey){
 
+  if(profileKey)delete speechProfiles[profileKey];
   if(!file||!ac)return [];
 
   try{
@@ -673,6 +685,14 @@ async function silences(file){
       .0015,
       sorted[Math.floor(sorted.length*.88)]*.085
     );
+
+    if(profileKey){
+      const voiced=[];
+      for(let k=0;k<levels.length;k++){
+        if(levels[k]>=threshold)voiced.push((k+.5)*step/b.sampleRate);
+      }
+      speechProfiles[profileKey]=voiced;
+    }
 
     let start=-1;
     const out=[];
@@ -790,6 +810,7 @@ async function analyse(){
 
     if($('mode').value==='mixed'){
 
+      delete speechProfiles.N;delete speechProfiles.P;
       allocate(parsed,$('g').duration,[]);
 
       for(const r of parsed){
@@ -827,8 +848,8 @@ async function analyse(){
       const pSource=loaded.p?'p':'r';
 
       const [sn,sp]=await Promise.all([
-        silences(loaded.n),
-        silences(loaded.p)
+        silences(loaded.n,'N'),
+        silences(loaded.p,'P')
       ]);
 
       allocate(narrator,$('n').duration,sn);
@@ -850,6 +871,7 @@ async function analyse(){
     rows=parsed;
 
     renderRows();
+    buildCues(false);
 
     $('loadStatus').textContent=
       rows.length+
@@ -905,6 +927,7 @@ function renderRows(){
       input.onchange=()=>{
 
         r[k]=+input.value;
+        renderCues();
 
       };
 
@@ -1584,37 +1607,138 @@ function captionChunk(e,t){
 
 }
 
-function currentEmoji(e,t){
+const cueAliases={
+  barco:['barco','barcos','barquita','barquitas','balsa','balsas','embarcacion','embarcaciones','nave','naves','navegacion','navegar','navegando','zarpar'],
+  comercio:['comercio','comercial','comerciales','trueque','intercambio','intercambiaban'],
+  rey:['rey','reyes','faraon','faraones']
+};
 
-  if(!e)return null;
+function lowerBound(values,target){
+  let lo=0,hi=values.length;
+  while(lo<hi){const m=(lo+hi)>>1;if(values[m]<target)lo=m+1;else hi=m;}
+  return lo;
+}
 
-  const words=norm(e.text).match(/[a-z0-9]+/g)||[];
-
-  let candidate=null;
-
-  for(let k=0;k<words.length;k++){
-
-    const d=config.drawings.find(x=>
-      words[k]===x.k||
-      words[k]===x.k+'s'||
-      words[k]===x.k+'es'
-    );
-
-    if(!d)continue;
-
-    const onset=e.a+
-      (e.b-e.a)*k/Math.max(1,words.length);
-
-    if(t>=onset&&t-onset<2){
-
-      candidate={...d,age:t-onset};
-
+function wordFraction(row,words,index){
+  const weights=words.map(w=>clamp(w.length/4,.55,2.8));
+  const total=weights.reduce((a,b)=>a+b,0)||1;
+  const f=weights.slice(0,index).reduce((a,b)=>a+b,0)/total;
+  const length=Math.max(.05,row.b-row.a);
+  const voiced=$('mode').value==='tracks'?speechProfiles[row.who]:null;
+  if(voiced&&voiced.length){
+    const from=lowerBound(voiced,row.src),to=lowerBound(voiced,row.src+length);
+    if(to>from+5){
+      return clamp((voiced[Math.min(to-1,from+Math.floor(f*(to-from)))]-row.src)/length,0,.995);
     }
-
   }
+  return f;
+}
 
+function cueTime(cue){
+  if(cue.opening)return 0;
+  if(!cue.manual&&Number.isInteger(cue.row)&&rows[cue.row]){
+    const r=rows[cue.row];
+    return r.a+(r.b-r.a)*cue.f;
+  }
+  return Math.max(0,Number(cue.a)||0);
+}
+
+function cueDuration(cue){
+  return cue.opening?clamp(num('boatDuration')||4,1,15):clamp(Number(cue.d)||2.5,.3,30);
+}
+
+function buildCues(preserve){
+  if(!rows.length){$('cueStatus').textContent='Carga el guion y analiza los audios primero.';return;}
+  const manual=preserve?cues.filter(x=>x.manual&&!x.opening):[];
+  const out=[];
+  const dictionary=parseDrawings();
+  if($('boatOpening').checked){
+    const boat=dictionary.find(x=>x.k==='barco');
+    out.push({id:'opening-boat',name:'Barco',v:boat?.v||'⛵',opening:true,manual:true,a:0,d:4});
+  }
+  const last=new Map();
+  rows.forEach((row,i)=>{
+    if(row.who!=='N')return;
+    const words=norm(row.text).match(/[a-z0-9]+/g)||[];
+    for(let j=0;j<words.length;j++){
+      const word=words[j];
+      const match=dictionary.find(x=>
+        word===x.k||word===x.k+'s'||word===x.k+'es'||(cueAliases[x.k]||[]).includes(word)
+      );
+      if(!match)continue;
+      const id='word-'+i+'-'+j;
+      const fixed=manual.find(x=>x.id===id);
+      if(fixed)continue;
+      const f=wordFraction(row,words,j);
+      const at=row.a+(row.b-row.a)*f;
+      if(last.has(match.k)&&at-last.get(match.k)<2.4)continue;
+      last.set(match.k,at);
+      if(match.k==='barco'&&$('boatOpening').checked&&at<cueDuration({opening:true})-.3)continue;
+      out.push({id,name:match.name,v:match.v,word,row:i,f,d:match.k==='barco'?3.2:2.4});
+    }
+  });
+  cues=out.concat(manual);
+  renderCues();
+  $('cueStatus').textContent=cues.length+' viñetas preparadas. Las sugerencias se pueden ajustar sin cambiar las voces.';
+}
+
+function timelineFinal(t){
+  const cfg=getConfig();
+  return t<cfg.at?t:t+cfg.intro;
+}
+
+function renderCues(){
+  $('cueRows').replaceChildren();
+  [...cues].sort((a,b)=>cueTime(a)-cueTime(b)).forEach(cue=>{
+    if(cue.opening&&!$('boatOpening').checked)return;
+    const tr=document.createElement('tr');
+    const label=document.createElement('td');
+    const emoji=document.createElement('input');emoji.value=cue.v;emoji.style.width='65px';
+    emoji.onchange=()=>{cue.v=emoji.value;};
+    const name=document.createElement('input');name.value=cue.name;name.style.width='125px';
+    name.onchange=()=>{cue.name=name.value;};
+    label.append(emoji,name);
+    if(cue.word){const small=document.createElement('small');small.textContent=' '+cue.word;label.append(small);}
+    tr.append(label);
+    const timeTd=document.createElement('td');
+    const time=document.createElement('input');time.type='number';time.step='.1';time.min='0';time.value=cueTime(cue).toFixed(2);time.disabled=!!cue.opening;
+    time.onchange=()=>{cue.a=Math.max(0,Number(time.value)||0);cue.manual=true;renderCues();};timeTd.append(time);tr.append(timeTd);
+    const durationTd=document.createElement('td');
+    const d=document.createElement('input');d.type='number';d.step='.1';d.min='.3';d.max='30';d.value=cueDuration(cue).toFixed(1);
+    d.onchange=()=>{if(cue.opening){$('boatDuration').value=clamp(+d.value||4,1,15);}else cue.d=clamp(+d.value||2.5,.3,30);renderCues();};durationTd.append(d);tr.append(durationTd);
+    const actions=document.createElement('td');
+    const listen=document.createElement('button');listen.textContent='▶ Probar';listen.className='secondary';listen.onclick=()=>{if(running||locked)return;$('from').value=String(Math.max(0,timelineFinal(cueTime(cue))-2));start(false,false,Math.max(6,cueDuration(cue)+3));};
+    const mark=document.createElement('button');mark.textContent='Marcar ahora';mark.className='secondary';mark.disabled=!!cue.opening;
+    mark.onclick=()=>{
+      if(!running||capture){$('cueStatus').textContent='Pulsa Ver prueba y marca al escuchar la palabra (no durante la exportación).';return;}
+      const q=timeline(timeNow());
+      if(q.intro){$('cueStatus').textContent='No se puede marcar dentro de la intro.';return;}
+      cue.manual=true;cue.a=q.t;renderCues();
+      $('cueStatus').textContent=cue.name+' marcado en '+cue.a.toFixed(2)+' s.';
+    };
+    const remove=document.createElement('button');remove.className='secondary';remove.textContent='Quitar';
+    remove.onclick=()=>{if(cue.opening)$('boatOpening').checked=false;cues=cues.filter(x=>x!==cue);renderCues();};
+    actions.append(listen,mark,remove);tr.append(actions);$('cueRows').append(tr);
+  });
+}
+
+function addSceneCue(){
+  const t=running&&!capture?timeline(timeNow()).t:Math.max(0,sec($('from').value)||0);
+  cues.push({id:'scene-'+Date.now(),name:'Barco',v:'⛵',a:t,d:4,manual:true});
+  renderCues();
+  $('cueStatus').textContent='Viñeta añadida en '+t.toFixed(2)+' s. Puedes cambiar su dibujo y tiempo.';
+}
+
+function currentEmoji(e,t){
+  let candidate=null;
+  for(const cue of cues){
+    if(cue.opening&&!$('boatOpening').checked)continue;
+    const a=cueTime(cue),d=cueDuration(cue);
+    if(t>=a&&t<a+d&&(!candidate||a>=candidate.at)){
+      candidate={...cue,age:t-a,at:a,duration:d};
+    }
+  }
   return candidate;
-
 }
 
 function draw(t){
@@ -1704,17 +1828,17 @@ function draw(t){
     c.save();
 
     c.translate(
-      W-285,
+      W-285+(em.v==='⛵'?clamp(em.age/em.duration,0,1)*130-65:0),
       160+Math.sin(em.age*4)*12
     );
 
     c.textAlign='center';
 
-    c.font='112px system-ui';
+    c.font='88px system-ui';
 
     c.fillText(em.v,0,0);
 
-    c.font='bold 38px system-ui';
+    c.font='bold 30px system-ui';
 
     c.fillStyle='#fff';
 
@@ -1722,9 +1846,9 @@ function draw(t){
 
     c.lineWidth=8;
 
-    c.strokeText(em.name,0,60);
+    c.strokeText(em.name,0,43);
 
-    c.fillText(em.name,0,60);
+    c.fillText(em.name,0,43);
 
     c.restore();
 
@@ -2267,6 +2391,7 @@ function getProject(){
     ),
 
     rows,
+    cues,
 
     files:Object.fromEntries(
       Object.entries(loaded)
@@ -2734,6 +2859,7 @@ $('restore').onchange=async()=>{
     rows=p.rows;
 
     renderRows();
+    if(Array.isArray(p.cues)){cues=p.cues;renderCues();}else buildCues(false);
 
     $('editStatus').textContent=
 
@@ -2749,6 +2875,10 @@ $('restore').onchange=async()=>{
 
 };
 
+$('rebuildCues').onclick=()=>buildCues(true);
+$('addCue').onclick=addSceneCue;
+$('boatOpening').onchange=()=>{if($('boatOpening').checked&&!cues.some(x=>x.opening))cues.push({id:'opening-boat',name:'Barco',v:'⛵',opening:true,manual:true,a:0,d:4});renderCues();};
+$('boatDuration').onchange=renderCues;
 $('analyse').onclick=analyse;
 
 $('still').onclick=still;
