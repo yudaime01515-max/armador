@@ -38,6 +38,25 @@ a{color:#8ee8d0;display:block;margin:6px 0}
 <p>Una por línea. Ejemplo: <b>1:20-2:00 5:10</b> (del 1:20 al 2:00 del video, mostrar el gameplay desde el 5:10). Para mover audios usa la tabla de arriba.</p>
 <textarea id="corr"></textarea></div>
 
+<div class="c"><h2>3b. Dibujitos y Playtypus</h2>
+<label>Palabra = dibujito (una por línea, ejemplo: leña=🪵). Cuando el narrador la diga, sale flotando con su nombre.</label>
+<textarea id="dib">pan=🍞
+trigo=🌾
+leña=🪵
+puente=🌉
+casa=🏠
+agua=💧
+fuego=🔥
+piedra=🪨
+oro=🪙
+barco=⛵
+espada=⚔️
+castillo=🏰</textarea>
+<label>Tamaño del Playtypus (por ciento del alto)</label><input id="ptam" type="number" value="46">
+<label>Sensibilidad del verde (más alto quita más verde)</label><input id="pverde" type="number" value="60">
+<label>Recuadro del Playtypus en el gameplay: izquierda, arriba, ancho, alto (en por ciento del cuadro)</label>
+<input id="pz" type="number" value="83" style="width:60px"><input id="pa" type="number" value="0" style="width:60px"><input id="pw" type="number" value="17" style="width:60px"><input id="ph" type="number" value="100" style="width:60px"></div>
+
 <div class="c"><h2>4. Ver y armar</h2>
 <canvas id="cv" width="1280" height="720"></canvas>
 <label>Ver desde (minuto:segundo)</label><input id="desde" value="0:00">
@@ -167,6 +186,91 @@ function correcciones(){
     .filter(Boolean).map(m=>({a:seg(m[1]),b:seg(m[2]),src:seg(m[3])}));
 }
 
+function dibujitos(){
+  const m={};
+  $('dib').value.split('\n').forEach(l=>{
+    const p=l.split('=');
+    if(p.length>=2&&p[0].trim())m[p[0].trim().toLowerCase()]=p.slice(1).join('=').trim();
+  });
+  return m;
+}
+
+function preparar(L,total){
+  const pal=dibujitos(),claves=Object.keys(pal),ev=[];
+  const pasoALinea=(n)=>{
+    const s=L.find(s=>s.tipo==='N'&&n>=s.de&&n<=s.de+s.dur);
+    return s?s.t+n-s.de:0;
+  };
+  frases.forEach((f,i)=>{
+    const a=f.pos/largoTexto*N.duration;
+    const b=(frases[i+1]?frases[i+1].pos:largoTexto)/largoTexto*N.duration;
+    const t0=pasoALinea(a),dur=Math.max(0.5,b-a);
+    const palabras=f.txt.toLowerCase().replace(/[.,;:!?¡¿"]/g,'').split(/\s+/);
+    palabras.forEach((w,k)=>{
+      const c=claves.find(c=>w===c||w===c+'s'||w===c+'es');
+      if(c){
+        const t=t0+dur*(k/Math.max(1,palabras.length));
+        ev.push({t,fin:t+2.6,emoji:pal[c],nombre:c,x:0.12+Math.random()*0.5,y:0.55+Math.random()*0.25});
+      }
+    });
+  });
+  const ratas=L.filter(s=>s.tipo==='P').map(s=>({t:s.t,fin:s.t+s.dur,txt:s.txt}));
+  return{ev,ratas};
+}
+
+function quitarVerde(src,dst,sens){
+  const w=dst.width,h=dst.height,g=dst.getContext('2d',{willReadFrequently:true});
+  g.clearRect(0,0,w,h);
+  g.drawImage(src.v,src.x,src.y,src.w,src.h,0,0,w,h);
+  const im=g.getImageData(0,0,w,h),d=im.data;
+  for(let i=0;i<d.length;i+=4){
+    const r=d[i],gr=d[i+1],b=d[i+2];
+    if(gr>90&&gr-r>sens&&gr-b>sens){d[i+3]=0}
+    else if(gr>r&&gr>b){const e=gr-Math.max(r,b);if(e>sens/2){d[i+3]=Math.max(0,255-(e-sens/2)*8);d[i+1]=Math.max(r,b)}}
+  }
+  g.putImageData(im,0,0);
+}
+
+function globo(g,txt,x,y,ancho){
+  g.save();
+  g.font='bold 26px system-ui,sans-serif';
+  const palabras=txt.split(' '),lineas=[];let act='';
+  for(const p of palabras){
+    const prueba=act?act+' '+p:p;
+    if(g.measureText(prueba).width>ancho&&act){lineas.push(act);act=p}else act=prueba;
+  }
+  lineas.push(act);
+  const alto=lineas.length*34+24,bx=Math.max(10,x-ancho-36),by=Math.max(10,y);
+  g.fillStyle='#fff8e6';g.strokeStyle='#3a2a00';g.lineWidth=4;
+  g.beginPath();g.roundRect(bx,by,ancho+28,alto,18);g.fill();g.stroke();
+  g.beginPath();g.moveTo(bx+ancho+28,by+alto*0.6);g.lineTo(bx+ancho+58,by+alto*0.75);g.lineTo(bx+ancho+28,by+alto*0.8);g.closePath();g.fill();g.stroke();
+  g.fillStyle='#201800';g.textBaseline='top';
+  lineas.forEach((l,i)=>g.fillText(l,bx+14,by+12+i*34));
+  g.restore();
+}
+
+function dibujarExtras(g,t,datos,pato,L){
+  for(const e of datos.ev){
+    if(t<e.t||t>e.fin)continue;
+    const p=(t-e.t)/(e.fin-e.t),sube=Math.sin(p*Math.PI),flota=-30*p;
+    g.save();g.globalAlpha=Math.min(1,sube*2.2);
+    const cx=e.x*1280,cy=e.y*720+flota;
+    g.font='96px serif';g.textAlign='center';g.fillText(e.emoji,cx,cy);
+    g.font='bold 30px system-ui,sans-serif';g.lineWidth=6;g.strokeStyle='#000';g.fillStyle='#fff';
+    g.strokeText(e.nombre,cx,cy+44);g.fillText(e.nombre,cx,cy+44);
+    g.restore();
+  }
+  const r=datos.ratas.find(r=>t>=r.t-0.5&&t<=r.fin+0.3);
+  if(r&&pato){
+    const tam=+$('ptam').value/100*720,esc=tam/pato.height,ancho=pato.width*esc;
+    const entra=Math.min(1,(t-(r.t-0.5))/0.4),sale=Math.min(1,(r.fin+0.3-t)/0.3),k=Math.min(entra,sale);
+    const bote=Math.sin(t*9)*5*k;
+    const px=1280-ancho*k-10,py=720-tam+bote+(1-k)*tam*0.4;
+    g.drawImage(pato,px,py,ancho,tam);
+    if(k>0.7)globo(g,r.txt,px,py-10,Math.min(420,px-60));
+  }
+}
+
 async function reproducir(grabar){
   try{ await reproducir2(grabar) }
   catch(e){ $('estado').textContent='Falló: '+e.message+'. Mándame una captura de este mensaje.'; parar() }
@@ -177,7 +281,15 @@ async function reproducir2(grabar){
   $('estado').textContent='Arrancando...';
   parar();await ctx.resume();
   const {L,total}=linea(),ini=grabar?0:seg($('desde').value),cs=correcciones();
+  const datos=preparar(L,total);
   const vg=$('vg'),vi=$('vi'),g=$('cv').getContext('2d');
+  const pato=document.createElement('canvas');
+  const recuadro=()=>{
+    const W=vg.videoWidth,H=vg.videoHeight;
+    return{v:vg,x:W*(+$('pz').value)/100,y:H*(+$('pa').value)/100,w:W*(+$('pw').value)/100,h:H*(+$('ph').value)/100};
+  };
+  const r0=recuadro();
+  pato.width=Math.max(2,Math.round(r0.w));pato.height=Math.max(2,Math.round(r0.h));
   const fuente=t=>{
     const c=cs.find(c=>t>=c.a&&t<c.b);
     return (c?c.src+t-c.a:t)%vg.duration;
@@ -199,7 +311,7 @@ async function reproducir2(grabar){
     destino.stream.getAudioTracks().forEach(a=>stream.addTrack(a));
     const tipo=['video/mp4;codecs=avc1.42E01F,mp4a.40.2','video/mp4','video/webm'].find(x=>MediaRecorder.isTypeSupported(x));
     const partes=[];
-    rec=new MediaRecorder(stream,{mimeType:tipo,videoBitsPerSecond:5000000});
+    rec=new MediaRecorder(stream,{mimeType:tipo,videoBitsPerSecond:12000000});
     rec.ondataavailable=e=>partes.push(e.data);
     rec.onstop=()=>link(new Blob(partes,{type:tipo}),'000_007_video.'+(tipo.includes('mp4')?'mp4':'webm'));
     rec.start(1000);
@@ -214,7 +326,18 @@ async function reproducir2(grabar){
     if(c!==antes){vg.currentTime=fuente(t);antes=c}
     if(vg.ended){vg.currentTime=0;vg.play()}
     const v=intro?vi:vg,k=Math.max(1280/v.videoWidth,720/v.videoHeight);
-    if(v.videoWidth)g.drawImage(v,(1280-v.videoWidth*k)/2,(720-v.videoHeight*k)/2,v.videoWidth*k,v.videoHeight*k);
+    g.imageSmoothingEnabled=true;g.imageSmoothingQuality='high';
+    if(v.videoWidth){
+      g.drawImage(v,(1280-v.videoWidth*k)/2,(720-v.videoHeight*k)/2,v.videoWidth*k,v.videoHeight*k);
+      if(!intro){
+        const zona=recuadro(),kk=Math.max(1280/vg.videoWidth,720/vg.videoHeight);
+        const ox=(1280-vg.videoWidth*kk)/2,oy=(720-vg.videoHeight*kk)/2;
+        g.fillStyle='#000';
+        g.fillRect(ox+zona.x*kk,oy+zona.y*kk,zona.w*kk,zona.h*kk);
+        quitarVerde(zona,pato,+$('pverde').value);
+        dibujarExtras(g,t,datos,pato,L);
+      }
+    }
     $('estado').textContent=(grabar?'Armando ':'Viendo ')+reloj(t)+' de '+reloj(total);
     if(t>=total)parar();
   },33);
