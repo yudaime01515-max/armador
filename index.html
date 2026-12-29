@@ -145,7 +145,8 @@ El gameplay ya contiene todas las voces
 Rinco está incluido dentro del gameplay
 </label>
 <label><input type="checkbox" id="autoGreen" checked=""> Detectar y eliminar automáticamente la franja verde del borde derecho</label>
-<label><input type="checkbox" id="fixedSize" checked> El ornitorrinco siempre visible y del mismo tamaño (como en el video aprobado)</label>
+<label><input type="checkbox" id="fixedSize" checked> El ornitorrinco siempre del mismo tamaño</label>
+<label><input type="checkbox" id="talkOnly" checked> El ornitorrinco sale solo cuando habla (entra y sale suave)</label>
 <small id="greenInfo">Recorte automático activo.</small>
 
 <div class="grid">
@@ -279,6 +280,12 @@ Rinco está incluido dentro del gameplay
 <div>
 <label>Empezar el gameplay en (min:seg) · salta el menú del juego</label>
 <input id="gStart" value="0:00">
+<small>Pon el minuto y segundo de tu grabación donde ya se ve la partida (sin el menú).</small>
+</div>
+<div>
+<label>Segundos al final para la pantalla final de YouTube (endcard)</label>
+<input id="endcard" type="number" min="0" max="30" step="1" value="10">
+<small>El juego sigue corriendo sin narración ni gráficos.</small>
 </div>
 <div>
 <label>Pausa entre narrador y ornitorrinco (segundos)</label>
@@ -349,8 +356,12 @@ escalones=🔺</textarea>
 
 <label>Imágenes propias para viñetas (opcional, PNG o JPG). El nombre del archivo es la palabra: por ejemplo <b>oro.png</b> sale cuando el narrador dice «oro».</label>
 <input id="fV" type="file" accept="image/*" multiple>
+<label>Qué gráficos poner</label><select id="cueMode"><option value="own" selected>Solo mis imágenes (carpeta Materiales de Ana), cada una una sola vez</option><option value="all">Todos los dibujos automáticos (como antes)</option></select>
+<label>Dónde va cada imagen (opcional, una por línea): archivo | cuándo</label>
+<textarea id="ownCueList" rows="3" placeholder="mastabas | mastabas&#10;tumba de djoser | primera pirámide conocida&#10;imhotep | 1:08"></textarea>
+<small>"Cuándo" puede ser lo que dice el narrador o un tiempo como 1:08. Si lo dejas vacío, cada imagen sale la primera vez que el narrador dice su nombre.</small>
 <small id="vignetteInfo"></small>
-<label>Estilo de viñeta</label><select id="vignetteStyle"><option value="cards" selected>Como el video aprobado: cartas de pergamino (una sola = grande; varias en la misma frase = fila de hasta 4)</option><option value="stamp">Tarjeta sepia con sello rojo</option><option value="plain">Solo el dibujo</option></select>
+<label>Estilo de viñeta</label><select id="vignetteStyle"><option value="asis" selected>Tal cual vienen tus imágenes (como los gráficos de Ana)</option><option value="cards">Como el video aprobado: cartas de pergamino (una sola = grande; varias en la misma frase = fila de hasta 4)</option><option value="stamp">Tarjeta sepia con sello rojo</option><option value="plain">Solo el dibujo</option></select>
 <label><input type="checkbox" id="cardLabels" checked> Escribir el nombre debajo de cada carta (Lino, Cebollas…)</label>
 <label>Tamaño de la viñeta grande cuando es una sola imagen (% del ancho)</label><input id="bigVignette" type="number" min="30" max="90" value="58">
 <label><input type="checkbox" id="boatOpening"> Mostrar el barco navegando al comenzar (00:00)</label>
@@ -2792,7 +2803,7 @@ async function silences(file,profileKey){
 
 }
 
-function allocate(list,total,pauses){
+function allocateProportional(list,total,pauses){
 
   if(!list.length)return;
 
@@ -3693,7 +3704,7 @@ function bubble(text,characterBox,play){
 }
 
 const captionCache=new WeakMap();
-function captionParts(e){
+function captionPartsOld(e){
   const words=e.text.trim().split(/\s+/).filter(Boolean);
   const size=clamp(Math.round(num('subWords')||6),3,10);
   const profile=$('mode').value==='tracks'?speechProfiles[e.who]:null;
@@ -3781,7 +3792,7 @@ function cueGraphicInfo(match,words,j){
   return {name:match.name,type:match.k};
 }
 
-function buildCues(preserve){
+function buildCuesAll(preserve){
   if(!rows.length){$('cueStatus').textContent='Carga el guion y analiza los audios primero.';return;}
   const manual=preserve?cues.filter(x=>x.manual&&!x.opening):[];
   const out=[];
@@ -4190,12 +4201,12 @@ function draw(t){
 
   }
 
-  if($('vignetteStyle').value==='cards'){if(!titleCardOn(q.t))drawCardsVignettes(q.t);}
+  if($('vignetteStyle').value==='cards'||$('vignetteStyle').value==='asis'){if(!titleCardOn(q.t))drawCardsVignettes(q.t);}
   else{const em=currentEmoji(e,q.t);if(em)drawVignette(em);}
 
   // El globo va un poco detrás del ornitorrinco, y el ornitorrinco encima.
   if(e&&p)drawCaption(e,q.t,characterBox);
-  if(characterBox&&characterCut)c.drawImage(characterCut,characterBox.x,characterBox.y,characterBox.w,characterBox.h);
+  if(characterBox&&characterCut){const pa=talkOnlyAlpha(q.t);if(pa>.003){c.save();c.globalAlpha*=pa;c.drawImage(characterCut,characterBox.x,characterBox.y,characterBox.w,characterBox.h);c.restore();}}
   characterCut=null;
   if(e&&!p&&config.subN)drawCaption(e,q.t,characterBox);
   drawTitleCard(q.t);
@@ -5851,7 +5862,7 @@ function wordTimes(e,part){
   for(let j=part.first;j<part.last;j++)out.push(j===part.first?part.a:e.a+(e.b-e.a)*wordFraction(e,clean,j));
   return out;
 }
-function captionPart(e,t,size){
+function captionPartOld(e,t,size){
   const words=e.text.trim().split(/\s+/).filter(Boolean);
   const count=Math.max(1,Math.ceil(words.length/size));
   const clean=words.map(w=>norm(w).replace(/[^a-z0-9]/g,'')||w);
@@ -6247,7 +6258,7 @@ function parchment(x,y,w,h,r){
   c.strokeStyle='#4f3520';c.lineWidth=5;c.stroke();
   c.restore();
 }
-function drawCardsVignettes(t){
+function drawCardsVignettesCards(t){
   const gs=vignetteGroups();
   let grp=null;
   for(const g of gs)if(t>=g.a&&t<g.b)grp=g;
@@ -6442,6 +6453,462 @@ function drawLabelCard(t){
     if(L.sub){c.font='800 '+sf+'px Poppins, system-ui, sans-serif';c.fillStyle='#f5a623';c.fillText(L.sub,x+44,y+h-34);}
     c.restore();
   }
+}
+
+/* ===== Arreglos de la revisión de Ana (video 2, 29 dic) ===== */
+
+/* Sílabas aproximadas de una palabra en español: sirven para repartir el tiempo de cada palabra. */
+function sylCount(w){
+  const s=norm(String(w)).replace(/[^a-z]/g,'');
+  if(!s)return /\d/.test(w)?String(w).replace(/\D/g,'').length*1.6:.4;
+  const groups=s.match(/[aeiouy]+/g)||[];
+  let n=groups.length;
+  for(const g of groups)n+=(g.match(/[aeo](?=[aeo])/g)||[]).length;
+  return Math.max(1,n);
+}
+function textSyl(t){return String(t).split(/\s+/).filter(Boolean).reduce((a,w)=>a+sylCount(w),0)||1;}
+
+/* Pausas de una voz: además de los puntos medios guarda dónde empieza y termina cada pausa. */
+async function silences(file,profileKey){
+  if(profileKey)delete speechProfiles[profileKey];
+  if(!file||!ac)return [];
+  try{
+    const b=await decodeVoice(file,profileKey);
+    const a=b.getChannelData(0);
+    const step=Math.max(1,Math.floor(b.sampleRate*.025));
+    const levels=[];
+    for(let j=0;j<a.length;j+=step){
+      let sum=0;const end=Math.min(a.length,j+step);
+      for(let k=j;k<end;k++)sum+=a[k]*a[k];
+      levels.push(Math.sqrt(sum/(end-j)));
+    }
+    const sorted=[...levels].sort((x,y)=>x-y);
+    const threshold=Math.max(.0015,sorted[Math.floor(sorted.length*.88)]*.085);
+    const fr=step/b.sampleRate;
+    const voiced=[];
+    for(let k=0;k<levels.length;k++)if(levels[k]>=threshold)voiced.push((k+.5)*fr);
+    if(profileKey)speechProfiles[profileKey]=voiced;
+    let start=-1;const out=[];const spans=[];
+    for(let k=0;k<=levels.length;k++){
+      if(k<levels.length&&levels[k]<threshold){if(start<0)start=k;}
+      else if(start>=0){
+        if(k-start>=8){out.push((start+k)*fr/2);spans.push({a:start*fr,b:k*fr,mid:(start+k)*fr/2,len:(k-start)*fr});}
+        start=-1;
+      }
+    }
+    out.spans=spans;out.voiced=voiced;out.frame=fr;
+    return out;
+  }catch{return [];}
+}
+
+/* Reparte las líneas del TXT sobre el audio buscando las pausas reales (no por proporción):
+   cada línea dura lo que deben durar sus sílabas y termina en una pausa verdadera. */
+function allocate(list,total,pauses){
+  if(!list.length)return;
+  const spans=pauses&&pauses.spans,voiced=pauses&&pauses.voiced;
+  if(!spans||!voiced||voiced.length<20||!Number.isFinite(total)||total<=0||list.length<2||spans.length<list.length-1)return allocateProportional(list,total,pauses);
+  const fr=pauses.frame||.025;
+  const cand=spans.filter(s=>s.mid>.3&&s.mid<total-.3);
+  if(cand.length<list.length-1)return allocateProportional(list,total,pauses);
+  const vAt=x=>lowerBound(voiced,x);
+  const vdur=(x,y)=>(vAt(y)-vAt(x))*fr;
+  const syl=list.map(r=>textSyl(r.text));
+  const rate=vdur(0,total)/syl.reduce((a,b)=>a+b,0);
+  const n=list.length,m=cand.length;
+  const lineCost=(j,x,y)=>{const e=rate*syl[j],d=vdur(x,y);const z=(d-e)/(.16*e+.35);return z*z;};
+  const bonus=k=>-2.2*Math.min(cand[k].len,.9);
+  // dp[j][k]: la línea j termina en la pausa k
+  let prev=new Float64Array(m).fill(Infinity),from=[];
+  for(let k=0;k<m;k++)prev[k]=lineCost(0,0,cand[k].mid)+bonus(k);
+  from.push(new Int32Array(m).fill(-1));
+  for(let j=1;j<n-1;j++){
+    const cur=new Float64Array(m).fill(Infinity),back=new Int32Array(m).fill(-1);
+    for(let k=j;k<m;k++){
+      let best=Infinity,bi=-1;
+      for(let q=j-1;q<k;q++){
+        if(prev[q]===Infinity)continue;
+        const v=prev[q]+lineCost(j,cand[q].mid,cand[k].mid);
+        if(v<best){best=v;bi=q;}
+      }
+      if(bi>=0){cur[k]=best+bonus(k);back[k]=bi;}
+    }
+    prev=cur;from.push(back);
+  }
+  let best=Infinity,bk=-1;
+  for(let k=n-2;k<m;k++){if(prev[k]===Infinity)continue;const v=prev[k]+lineCost(n-1,cand[k].mid,total);if(v<best){best=v;bk=k;}}
+  if(bk<0)return allocateProportional(list,total,pauses);
+  const ends=new Array(n-1);
+  for(let j=n-2,k=bk;j>=0;j--){ends[j]=cand[k].mid;k=from[j][k];}
+  let last=0;
+  list.forEach((r,j)=>{const end=j<n-1?ends[j]:total;r.src=last;r.len=Math.max(.1,end-last);last=end;});
+}
+
+/* Momento exacto en que empieza cada palabra: se reparte por sílabas sobre la voz real,
+   y las comas y puntos caen en las pausas reales del audio. */
+const wordClock=new Map();
+function rowWordStarts(row){
+  const tokens=row.text.trim().split(/\s+/).filter(Boolean);
+  const len=Math.max(.05,row.b-row.a);
+  const voicedAll=$('mode').value==='tracks'?speechProfiles[row.who]:null;
+  const key=row.text+'|'+row.src+'|'+len;
+  const hit=wordClock.get(row);
+  if(hit&&hit.key===key&&hit.voiced===voicedAll)return hit.starts;
+  const syl=tokens.map(w=>Math.max(.6,sylCount(w)));
+  const K=tokens.length;
+  let starts=null;
+  if(voicedAll&&voicedAll.length&&K){
+    const i0=lowerBound(voicedAll,row.src),i1=lowerBound(voicedAll,row.src+len);
+    const v=voicedAll.slice(i0,i1);
+    if(v.length>4){
+      const fr=.025;
+      // pausas dentro de la línea
+      const gaps=[];
+      for(let p=0;p+1<v.length;p++){const g=v[p+1]-v[p]-fr;if(g>=.11)gaps.push({p,len:g,u:(p+1)/v.length});}
+      const totalSyl=syl.reduce((a,b)=>a+b,0);
+      const anchors=[];let acc=0;
+      for(let i=0;i<K-1;i++){
+        acc+=syl[i];
+        const w=tokens[i];
+        const s=/[.!?…]["”»)\]]*$/.test(w)?2:/[,;:]["”»)\]]*$/.test(w)?1:0;
+        if(s)anchors.push({i,f:acc/totalSyl,s});
+      }
+      // empareja comas/puntos con pausas (monótono)
+      const A=anchors.length,G=gaps.length;
+      const S=[...Array(A+1)].map(()=>new Float64Array(G+1));
+      const T=[...Array(A+1)].map(()=>new Int8Array(G+1));
+      for(let a=1;a<=A;a++)for(let g=1;g<=G;g++){
+        let best=S[a-1][g],t=1;
+        if(S[a][g-1]>best){best=S[a][g-1];t=2;}
+        const d=Math.abs(anchors[a-1].f-gaps[g-1].u);
+        if(d<.2){const sc=S[a-1][g-1]+anchors[a-1].s+2.5*Math.min(gaps[g-1].len,.6)-9*d;if(sc>best){best=sc;t=3;}}
+        S[a][g]=best;T[a][g]=t;
+      }
+      const pairs=[];
+      for(let a=A,g=G;a>0&&g>0;){const t=T[a][g];if(t===3){pairs.unshift([anchors[a-1].i,gaps[g-1].p]);a--;g--;}else if(t===1)a--;else g--;}
+      // tramos entre anclas
+      const uStart=[];
+      let wi=0,pu=0;
+      const segs=pairs.map(([i,p])=>({i,p}));
+      segs.push({i:K-1,p:v.length-1});
+      for(const sg of segs){
+        const endU=sg.p+1; // en cuadros de voz
+        const ws=[];for(let i=wi;i<=sg.i;i++)ws.push(i);
+        const sum=ws.reduce((a,i)=>a+syl[i],0)||1;
+        let c2=0;
+        for(const i of ws){uStart[i]=pu+(endU-pu)*c2/sum;c2+=syl[i];}
+        wi=sg.i+1;pu=endU;
+      }
+      const toTime=u=>{const k=Math.min(v.length-1,Math.max(0,Math.floor(u)));return v[k]-fr/2+(u-k)*fr;};
+      starts=uStart.map((u,i)=>i===0?row.a:row.a+clamp(toTime(u)-row.src,0,len*.995));
+    }
+  }
+  if(!starts){
+    const total=syl.reduce((a,b)=>a+b,0)||1;let acc=0;
+    starts=syl.map(s=>{const t=row.a+len*acc/total;acc+=s;return t;});
+  }
+  wordClock.set(row,{key,voiced:voicedAll,starts});
+  return starts;
+}
+/* Convierte el índice de palabra de cualquier forma de cortar el texto al de las palabras separadas por espacios. */
+function wordFraction(row,words,index){
+  const len=Math.max(.05,row.b-row.a);
+  const tokens=row.text.trim().split(/\s+/).filter(Boolean);
+  let ti=index;
+  if(words.length!==tokens.length){
+    let n=0;ti=tokens.length;
+    for(let k=0;k<tokens.length;k++){const parts=(norm(tokens[k]).match(/[a-z0-9]+/g)||[]).length;if(index<n+Math.max(parts,0)){ti=k;break;}n+=parts;}
+  }
+  if(ti>=tokens.length)return 1;
+  return clamp((rowWordStarts(row)[ti]-row.a)/len,0,.995);
+}
+
+/* Subtítulos siempre del mismo tamaño: si una frase no cabe, se corta en trozos (de preferencia en comas y puntos). */
+function subtitleFont(){return clamp(num('subSize')||64,22,110);}
+function chunkWords(words,maxWords,maxWidth,font){
+  c.save();c.font='800 '+font+'px Poppins, system-ui, sans-serif';
+  const sp=c.measureText(' ').width;
+  const ws=words.map(w=>c.measureText(w).width);
+  c.restore();
+  const out=[];let i=0;
+  while(i<words.length){
+    let j=i,w=0,lastBreak=-1;
+    while(j<words.length&&j-i<maxWords){const nw=w+(j>i?sp:0)+ws[j];if(j>i&&nw>maxWidth)break;w=nw;if(/[.,;:!?…]["”»)]*$/.test(words[j])&&j-i>=2)lastBreak=j;j++;}
+    if(j<words.length&&lastBreak>=0&&lastBreak<j-1&&lastBreak-i>=2)j=lastBreak+1;
+    if(j===i)j=i+1;
+    // evita dejar una sola palabra al final
+    if(words.length-j===1&&j-i>=3){const nw=w+sp+ws[j];if(nw<=maxWidth&&j-i<maxWords+1)j++;else j--;}
+    out.push([i,j]);i=j;
+  }
+  return out;
+}
+function narratorParts(e){
+  const words=e.text.trim().split(/\s+/).filter(Boolean);
+  const size=clamp(Math.round(num('subWords')||7),3,12);
+  const font=subtitleFont();
+  const starts=rowWordStarts(e);
+  const key=e.text+'|'+size+'|'+font+'|'+starts.join(',');
+  if(narratorParts.cache.get(e)?.key===key)return narratorParts.cache.get(e).parts;
+  const ranges=chunkWords(words,size,W*.88,font);
+  const parts=ranges.map(([first,last],j)=>({first,last,a:j===0?e.a:starts[first],b:last<words.length?starts[last]:e.b,words:words.slice(first,last)}));
+  narratorParts.cache.set(e,{key,parts});
+  return parts;
+}
+narratorParts.cache=new WeakMap();
+function captionPart(e,t,size){
+  if(e.who!=='P'){
+    const parts=narratorParts(e);
+    let part=parts[parts.length-1];
+    for(const p of parts){if(t<p.b){part=p;break;}}
+    part=Object.assign({},part);
+    part.times=wordTimes(e,part);
+    return part;
+  }
+  return captionPartOld(e,t,size);
+}
+function wordTimes(e,part){
+  const st=rowWordStarts(e);
+  const out=[];
+  for(let j=part.first;j<part.last;j++)out.push(j===part.first?part.a:st[j]);
+  return out;
+}
+function captionParts(e){
+  if(e.who==='P')return captionPartsOld(e);
+  return narratorParts(e).map(p=>({a:p.a,b:p.b,text:p.words.join(' ')}));
+}
+function subtitleApproved(e,t,part,times){
+  const font=subtitleFont();
+  c.font='800 '+font+'px Poppins, system-ui, sans-serif';
+  const words=part.words;
+  const sp=c.measureText(' ').width;
+  const widths=words.map(w=>c.measureText(w).width);
+  const full=widths.reduce((a,b)=>a+b,0)+sp*(words.length-1);
+  let now=-1;if(times)for(let k=0;k<times.length;k++)if(t>=times[k])now=k;
+  const ri=rows.indexOf(e);
+  const keys=new Set(cues.filter(q=>q.row===ri&&q.word).map(q=>norm(String(q.word)).replace(/[^a-z0-9]/g,'')));
+  for(const lw of labelWords())keys.add(lw);
+  const y=H*.9;
+  c.save();
+  c.globalAlpha*=ease((t-(times?times[0]:t))/.12);
+  c.textAlign='left';c.textBaseline='alphabetic';c.lineJoin='round';
+  const nowCol=($('bubbleNow')&&$('bubbleNow').value)||'#b5d40f';
+  c.shadowColor='rgba(0,0,0,.85)';c.shadowBlur=font*.22;c.shadowOffsetX=font*.03;c.shadowOffsetY=font*.06;
+  c.strokeStyle='#000';c.lineWidth=Math.max(2.5,font*.075);
+  const base=c.globalAlpha;
+  let x=(W-full)/2;
+  words.forEach((w,k)=>{c.globalAlpha=base*(k>now?.45:1);c.strokeText(w,x,y);x+=widths[k]+sp;});
+  c.globalAlpha=base;c.shadowColor='transparent';c.shadowBlur=0;c.shadowOffsetX=0;c.shadowOffsetY=0;
+  x=(W-full)/2;
+  words.forEach((w,k)=>{const key=keys.has(norm(w).replace(/[^a-z0-9]/g,''))&&k<=now;c.globalAlpha=base*(k>now?.6:1);c.fillStyle=(k===now||key)?nowCol:k>now?'#c8c8c8':'#ffffff';c.fillText(w,x,y);x+=widths[k]+sp;});
+  c.restore();
+}
+
+/* Gráficos: solo las imágenes que cargas (carpeta Materiales), cada una una sola vez,
+   cuando el narrador dice su nombre por primera vez. */
+function stemWord(w){return String(w).replace(/(es|s)$/,'').replace(/e$/,'');}
+const imageStop=new Set(['de','del','la','el','los','las','y','en','un','una','al','a','grafico','graficos','grafica','imagen','img','final','nuevo','nueva','copia','png','jpg','jpeg','webp','v','version','material','materiales']);
+const imageHints={tumba:['primera piramide conocida','saqqara'],sepulcro:['saqqara'],escalonada:['saqqara'],keop:['gran piramide','guiza'],khufu:['gran piramide','guiza'],guiza:['gran piramide']};
+function narratorIndex(){
+  return rows.map((row,i)=>{
+    const words=row.who==='N'?(norm(row.text).match(/[a-z0-9]+/g)||[]):[];
+    const keep=[];words.forEach((w,j)=>{if(!imageStop.has(w))keep.push({s:stemWord(w),j});});
+    return {row,i,words,keep};
+  });
+}
+function findPhrase(narr,phrase,after){
+  const toks=(norm(phrase).match(/[a-z0-9]+/g)||[]).filter(t=>!imageStop.has(t)).map(stemWord);
+  if(!toks.length)return null;
+  for(const r of narr){
+    for(let q=0;q+toks.length<=r.keep.length;q++){
+      if(toks.every((t,z)=>r.keep[q+z].s===t)){
+        const hit={r,j:r.keep[q+toks.length-1].j};
+        const tm=r.row.a+(r.row.b-r.row.a)*wordFraction(r.row,r.words,hit.j);
+        if(after===undefined||tm>=after)return hit;
+      }
+    }
+  }
+  return null;
+}
+function ownCueList(){
+  const out=new Map();
+  for(const line of String($('ownCueList')?$('ownCueList').value:'').split('\n')){
+    const [k,when]=line.split('|').map(x=>x&&x.trim());
+    if(k&&when)out.set(norm(k.replace(/\.[^.]+$/,'')),when);
+  }
+  return out;
+}
+function buildCues(preserve){
+  if(($('cueMode')?$('cueMode').value:'own')!=='own')return buildCuesAll(preserve);
+  if(!rows.length){$('cueStatus').textContent='Carga el guion y analiza los audios primero.';return;}
+  const manual=preserve?cues.filter(x=>x.manual&&!x.opening):[];
+  const out=[],missing=[];
+  const narr=narratorIndex();
+  const list=ownCueList();
+  for(const key of customImages.keys()){
+    if(manual.some(x=>x.k===key))continue;
+    const when=list.get(key);
+    if(when&&/^\d+(:\d+){0,2}(\.\d+)?$/.test(when)){
+      const a=when.split(':').reduce((x,y)=>x*60+Number(y),0);
+      out.push({id:'own-'+key,k:key,name:niceName(key),v:'🖼',manual:true,a,d:4,type:key});continue;
+    }
+    let found=when?findPhrase(narr,when):null;
+    if(!found)found=findPhrase(narr,key);
+    if(!found){
+      const toks=(key.match(/[a-z0-9]+/g)||[]).filter(t=>!imageStop.has(t)&&!/^\d+$/.test(t));
+      for(const t of toks){for(const h of imageHints[stemWord(t)]||imageHints[t]||[]){found=findPhrase(narr,h);if(found)break;}if(found)break;}
+      if(!found){
+        const stems=toks.map(stemWord);
+        const counts=stems.map(t=>narr.reduce((a,r)=>a+r.keep.filter(x=>x.s===t).length,0));
+        const order=stems.map((t,q)=>[t,counts[q]]).filter(x=>x[1]>0).sort((a,b)=>a[1]-b[1]);
+        if(order.length)found=findPhrase(narr,order[0][0]);
+      }
+    }
+    if(!found){missing.push(key);continue;}
+    const {r,j}=found;
+    out.push({id:'own-'+key,k:key,name:niceName(key),v:'🖼',word:r.words[j],row:r.i,f:wordFraction(r.row,r.words,j),type:key,d:3.5});
+  }
+  cues=out.concat(manual);
+  renderCues();
+  $('cueStatus').textContent=(customImages.size?cues.length+' gráficos de tus imágenes, cada uno una sola vez.':'Carga las imágenes de la carpeta Materiales de Ana arriba (el nombre del archivo es la palabra) y pulsa otra vez.')+(missing.length?' No encontré dónde va: '+missing.join(', ')+'. Escríbelo en la lista "archivo | cuándo".':'');
+}
+
+/* Viñetas: con "Tal cual" las imágenes de Ana salen como vienen, sin pergamino. */
+function drawCardsVignettes(t){
+  if($('vignetteStyle').value!=='asis')return drawCardsVignettesCards(t);
+  const gs=vignetteGroups();
+  let grp=null;
+  for(const g of gs)if(t>=g.a&&t<g.b)grp=g;
+  if(!grp)return;
+  const shown=grp.items.filter(it=>t>=it.a&&(ownImage(it.cue)));
+  if(!shown.length)return;
+  const n=grp.items.length;
+  const out=ease((grp.b-t)/.3);
+  const gap=W*.025;
+  const maxW=n===1?W*clamp(num('bigVignette')||58,30,90)/100:(W*.9-gap*(n-1))/n;
+  const maxH=n===1?H*.62:H*.5;
+  const sizes=grp.items.map(it=>{const img=ownImage(it.cue);if(!img)return {w:0,h:0,img};let w=maxW,h=w*img.height/img.width;if(h>maxH){h=maxH;w=h*img.width/img.height;}return {w,h,img};});
+  const total=sizes.reduce((a,s)=>a+s.w,0)+gap*(n-1);
+  let x=(W-total)/2;
+  const top=n===1?60:H*.12;
+  c.save();
+  grp.items.forEach((it,k)=>{
+    const s=sizes[k];
+    if(s.img&&t>=it.a){
+      const pop=ease((t-it.a)/.3);
+      c.save();
+      c.globalAlpha*=out*pop;
+      const cx=x+s.w/2,cy=top+s.h/2+(1-pop)*18;
+      c.translate(cx,cy);c.scale(.94+.06*pop,.94+.06*pop);
+      c.shadowColor='rgba(0,0,0,.45)';c.shadowBlur=22;c.shadowOffsetY=6;
+      c.drawImage(s.img,-s.w/2,-s.h/2,s.w,s.h);
+      c.restore();
+    }
+    x+=s.w+gap;
+  });
+  c.restore();
+}
+
+/* El ornitorrinco solo aparece cuando habla (entra y sale suave). */
+function talkOnlyAlpha(t){
+  if(!$('talkOnly')||!$('talkOnly').checked)return 1;
+  let best=0;
+  const ps=rows.filter(r=>r.who==='P');
+  for(let i=0;i<ps.length;i++){
+    const r=ps[i],next=ps[i+1];
+    let b=r.b+.35;
+    if(next&&next.a-r.b<1.2)b=next.a;
+    best=Math.max(best,ease((t-(r.a-.3))/.3)*ease((b-t)/.3));
+  }
+  return best;
+}
+settings.push('talkOnly','endcard','cueMode','ownCueList');
+
+/* Ornitorrinco: recorte desde donde empieza la franja verde (no le corta el pico) y verde quitado a fondo. */
+function cutCharacter(v,embedded){
+  if(v.readyState<2||!v.videoWidth)return null;
+  const vw=v.videoWidth,vh=v.videoHeight;
+  let x=0,y=0,w=vw,h=vh;
+  if(embedded){
+    x=clamp(num('rx'),0,99)*vw/100;
+    // empieza donde empieza la franja verde: así el pico que se sale a la izquierda no se corta
+    if($('autoGreen').checked&&greenCache.found&&greenCache.src===v.currentSrc){
+      const left=greenCache.crop+(greenCache.base||vw)*2/320;
+      if(Math.abs(left-x)<vw*.12)x=Math.max(0,left);
+    }
+    y=clamp(num('ry'),0,99)*vh/100;
+    // si la cabeza del ornitorrinco sube más arriba del recorte, se baja el corte (no se corta)
+    if($('autoGreen').checked&&greenCache.found){const top=characterTop(v,x);if(top!==null&&top<y)y=top;}
+    w=vw-x;
+    h=Math.min(vh-y,clamp(num('rh'),1,100)*vh/100);
+  }
+  const scale=Math.min(1,540/Math.max(w,h));
+  const tw=Math.max(1,Math.round(w*scale)),th=Math.max(1,Math.round(h*scale));
+  const signature=[v.currentSrc,Math.round(x),Math.round(y),Math.round(w),Math.round(h),num('strength'),num('soft')].join('|');
+  if(keyCache&&keyCache.signature===signature&&Math.abs(v.currentTime-keyCache.t)<.024)return scratch;
+  if(v.seeking&&keyCache&&keyCache.signature===signature)return scratch;
+  if(scratch.width!==tw)scratch.width=tw;
+  if(scratch.height!==th)scratch.height=th;
+  sc.clearRect(0,0,tw,th);
+  sc.drawImage(pic(v),x,y,w,h,0,0,tw,th);
+  const im=sc.getImageData(0,0,tw,th);
+  const d=im.data;
+  const threshold=100-num('strength')*.95;
+  const soft=Math.max(1,num('soft'));
+  const al=new Uint8ClampedArray(tw*th);
+  for(let j=0,p=0;j<d.length;j+=4,p++){
+    const red=d[j],green=d[j+1],blue=d[j+2];
+    const mx=Math.max(red,blue);
+    const excess=green-mx;
+    let alpha=1;
+    if(excess>0){
+      if(green>mx*1.08){
+        alpha=clamp((threshold+soft-excess)/soft,0,1);
+        if(alpha<.6)alpha*=alpha/.6;
+      }
+      // fuera el reflejo verde de los bordes
+      d[j+1]=mx;
+    }
+    al[p]=Math.round(255*alpha*(d[j+3]/255));
+  }
+  // encoge el borde 1 px para que no quede la orillita verde
+  for(let yy=0;yy<th;yy++)for(let xx=0;xx<tw;xx++){
+    const p=yy*tw+xx;let m=al[p];
+    if(m){
+      if(xx>0&&al[p-1]<m)m=al[p-1];
+      if(xx<tw-1&&al[p+1]<m)m=al[p+1];
+      if(yy>0&&al[p-tw]<m)m=al[p-tw];
+      if(yy<th-1&&al[p+tw]<m)m=al[p+tw];
+    }
+    d[p*4+3]=Math.round(m*.7+al[p]*.3);
+    if(d[p*4+3]<4){d[p*4]=d[p*4+1]=d[p*4+2]=0;d[p*4+3]=0;}
+  }
+  sc.putImageData(im,0,0);
+  keyCache={signature,t:v.currentTime};
+  return scratch;
+}
+
+const topProbe=document.createElement('canvas');topProbe.width=96;topProbe.height=216;
+const topCtx=topProbe.getContext('2d',{willReadFrequently:true});
+let topCache={src:'',t:-99,y:null};
+function characterTop(v,x){
+  const now=v.currentTime;
+  if(topCache.src===v.currentSrc&&Math.abs(now-topCache.t)<1)return topCache.y;
+  topCache={src:v.currentSrc,t:now,y:null};
+  try{
+    const vw=v.videoWidth,vh=v.videoHeight;
+    topCtx.drawImage(pic(v),x,0,vw-x,vh,0,0,96,216);
+    const d=topCtx.getImageData(0,0,96,216).data;
+    for(let yy=0;yy<216;yy++){
+      let hits=0;
+      for(let xx=0;xx<96;xx++){const i=(yy*96+xx)*4,r=d[i],g=d[i+1],b=d[i+2];if(!(g>90&&g-Math.max(r,b)>40))hits++;}
+      if(hits>=3){topCache.y=Math.max(0,(yy-6)/216*vh);break;}
+    }
+  }catch{}
+  return topCache.y;
+}
+/* 10 segundos para la pantalla final de YouTube (endcard) */
+function endcardSeconds(){return rows.length?clamp(num('endcard'),0,30):0;}
+function duration(){
+  return rows.length?Math.max(0,...rows.map(r=>r.b))+endcardSeconds():0;
 }
 
 let currentZoom=null;
