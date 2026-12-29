@@ -5656,6 +5656,8 @@ async function exportOffline(full){
   locked=true;exporting=true;exportCancel=false;
   lockUI(true);
   let writable=null,sources={},enc=null,aenc=null,use={},folder=null,mov=null;
+  let diskQueue=Promise.resolve(),diskError=null,savedToDisk=false;
+  const drainDisk=async()=>{await diskQueue;if(diskError)throw diskError;};
   try{
     if(!window.VideoEncoder||!window.VideoFrame)throw Error('Este navegador no sirve para exportar. Abre el armador con Google Chrome o Microsoft Edge actualizado.');
     const fps=Number($('fps').value)||30;
@@ -5710,7 +5712,18 @@ async function exportOffline(full){
     const vsel=await pickVideoConfig(W,H,fps,bitrate);
     if(!vsel)throw Error('Este navegador no tiene codificador de video. Actualiza Chrome o Edge.');
     const asel=await pickAudioConfig();
-    const target=writable?new Mp4Muxer.FileSystemWritableFileStreamTarget(writable,{chunkSize:16*1024*1024}):new Mp4Muxer.ArrayBufferTarget();
+    const target=writable?new Mp4Muxer.StreamTarget({
+      chunked:true,chunkSize:1024*1024,
+      onData:(data,position)=>{
+        // Serialize writes and wait between encoding batches so Chromium never queues the entire export.
+        const bytes=data.slice();
+        diskQueue=diskQueue.then(async()=>{
+          if(diskError)return;
+          try{await writable.write({type:'write',position,data:bytes});}
+          catch(e){diskError=e;}
+        });
+      }
+    }):new Mp4Muxer.ArrayBufferTarget();
     const muxer=new Mp4Muxer.Muxer({
       target,
       video:{codec:vsel.mux,width:W,height:H,frameRate:fps},
@@ -5732,8 +5745,11 @@ async function exportOffline(full){
         data.set(buf.getChannelData(1).subarray(p,p+n),n);
         const ad=new AudioData({format:'f32-planar',sampleRate:48000,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(p/48000*1e6),data});
         aenc.encode(ad);ad.close();
+        while(aenc.encodeQueueSize>3){await sleep(2);if(encErr)throw encErr;}
+        await drainDisk();
       }
       await aenc.flush();
+      await drainDisk();
     }else notes.push('Este navegador no pudo codificar el audio.');
     if(wantEdit){
       mov=new MovPngWriter(await (await folder.getFileHandle('capa-graficos.mov',{create:true})).createWritable(),W,H,fps);
@@ -5773,6 +5789,7 @@ async function exportOffline(full){
         while(pngJobs.length>3)await mov.add(await pngJobs.shift());
       }
       while(enc.encodeQueueSize>3){await sleep(2);if(encErr)throw encErr;}
+      await drainDisk();
       if(k%10===0||k===frames-1){
         const done=(k+1)/frames;
         const el=(performance.now()-startClock)/1000;
@@ -5785,7 +5802,8 @@ async function exportOffline(full){
     setStatus('Terminando el archivo MP4…');
     await enc.flush();
     muxer.finalize();
-    if(writable){await writable.close();writable=null;}
+    await drainDisk();
+    if(writable){await writable.close();writable=null;savedToDisk=true;}
     if(mov){
       while(pngJobs.length)await mov.add(await pngJobs.shift());
       await mov.finish();mov=null;
@@ -5793,13 +5811,13 @@ async function exportOffline(full){
       await saveEditable(folder,fps);
       notes.push('En la carpeta elegida quedó: video-final.mp4 (el video listo), capa-graficos.mov (letras, globos, viñetas y ornitorrinco con fondo transparente), subtitulos.srt, premiere-proyecto.xml y LEEME.txt.');
     }
-    else download(new Blob([target.buffer],{type:'video/mp4'}),baseName+'.mp4');
+    else if(!savedToDisk)download(new Blob([target.buffer],{type:'video/mp4'}),baseName+'.mp4');
     $('progress').value=1;
     const secs=(performance.now()-startClock)/1000;
     setStatus('MP4 listo ('+(vsel.mux==='avc'?'H.264':vsel.mux.toUpperCase())+(asel?' + '+(asel.mux==='aac'?'AAC':'Opus'):'')+', '+fps+' fps constantes, 1920 × 1080). Tardó '+stamp(secs)+'.'+(notes.length?'\n'+notes.join('\n'):''));
   }catch(e){
-    setStatus(e.message||String(e));
-    if(writable){try{await writable.abort();}catch{}}
+    setStatus(e.name==='QuotaExceededError'?'No hay espacio suficiente para guardar la exportación. Elige otra unidad o libera espacio en el disco y vuelve a exportar.':(e.message||String(e)));
+    if(writable){try{await drainDisk();}catch{}try{await writable.abort();}catch{}}
     if(mov){try{await mov.w.abort();}catch{}}
   }finally{
     overlayOnly=false;
