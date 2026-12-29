@@ -285,6 +285,7 @@ Rinco está incluido dentro del gameplay
 <div>
 <label>Segundos al final para la pantalla final de YouTube (endcard)</label>
 <input id="endcard" type="number" min="0" max="30" step="1" value="10">
+<div style="border:2px solid #ffd400;border-radius:10px;padding:10px;margin:8px 0"><label>🦆 Playtypus grande del final (imagen PNG, por ejemplo "Pipus Logo 2")</label><input id="fEndPic" type="file" accept="image/*"><small id="endPicInfo">Sin imagen: el final queda solo con gameplay. Con imagen: sale grande en los segundos del endcard.</small><div class="grid"><div><label>Tamaño del Playtypus final (% del alto)</label><input id="endPicSize" type="number" min="20" max="95" step="1" value="70"></div><div><label>Lugar del Playtypus final</label><select id="endPicPos"><option value="center" selected>Centro</option><option value="left">Izquierda</option><option value="right">Derecha</option></select></div></div></div>
 <small>El juego sigue corriendo sin narración ni gráficos.</small>
 </div>
 <div>
@@ -4211,6 +4212,7 @@ function draw(t){
   if(e&&!p&&config.subN)drawCaption(e,q.t,characterBox);
   drawTitleCard(q.t);
   drawLabelCard(q.t);
+  drawEndPic(q.t);
   fadeEdges(t);
 
 }
@@ -6820,7 +6822,35 @@ function talkOnlyAlpha(t){
   }
   return best;
 }
-settings.push('talkOnly','endcard','cueMode','ownCueList');
+settings.push('talkOnly','endcard','cueMode','ownCueList','endPicSize','endPicPos');
+/* Playtypus grande en el endcard */
+let endPic=null;
+$('fEndPic').addEventListener('change',async()=>{
+  const f=$('fEndPic').files[0];endPic=null;
+  if(!f){$('endPicInfo').textContent='Sin imagen: el final queda solo con gameplay.';return;}
+  try{endPic=await createImageBitmap(f);$('endPicInfo').textContent='Cargado: '+f.name+' · sale en los últimos '+(num('endcard')||0)+' s (endcard).';}
+  catch(e){$('endPicInfo').textContent='No se pudo abrir esa imagen. Usa un PNG o JPG.';}
+});
+function drawEndPic(t){
+  if(!endPic||!rows.length)return;
+  const secs=endcardSeconds();if(!(secs>0))return;
+  const start=Math.max(0,...rows.map(r=>r.b));
+  const age=t-start;if(age<0)return;
+  const k=ease(clamp(age/.6,0,1));
+  let h=H*clamp(num('endPicSize')||70,20,95)/100;
+  let w=h*endPic.width/endPic.height;
+  if(w>W*.9){w=W*.9;h=w*endPic.height/endPic.width;}
+  const pos=$('endPicPos').value;
+  const cx=pos==='left'?W*.06+w/2:pos==='right'?W*.94-w/2:W/2;
+  const cy=H*.52+Math.sin(age*1.6)*H*.006;
+  const s=.82+.18*k;
+  c.save();c.globalAlpha*=k;
+  c.translate(cx,cy);c.scale(s,s);
+  c.shadowColor='rgba(0,0,0,.45)';c.shadowBlur=30;c.shadowOffsetY=10;
+  c.drawImage(endPic,-w/2,-h/2,w,h);
+  c.restore();
+}
+
 
 /* Ornitorrinco: recorte desde donde empieza la franja verde (no le corta el pico) y verde quitado a fondo. */
 function cutCharacter(v,embedded){
