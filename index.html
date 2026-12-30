@@ -6473,6 +6473,27 @@ function labelCards(){
     }
     if(at!==null)out.push({at,b:at+dur,title:p[1],sub:(p[2]||'').toUpperCase(),word});
   }
+  // Rótulos automáticos basados en el texto efectivamente narrado.
+  const seenAuto=new Set();
+  const concepts=[['prehistoria','PREHISTORIA',''],['canaan','CANAÁN','MEDITERRÁNEO ORIENTAL'],['imhotep','IMHOTEP',''],['mastabas','MASTABAS',''],['akhet','AKHET','INUNDACIÓN'],['peret','PERET','SIEMBRA'],['shemu','SHEMU','COSECHA']];
+  for(const r of rows){
+    if(r.who==='P')continue;
+    const raw=String(r.text||''), normalized=norm(raw);
+    const candidates=[];
+    for(const [word,title,sub] of concepts){
+      const m=new RegExp('\\b'+word+'\\b','i').exec(normalized);
+      if(m)candidates.push({index:m.index,title,sub,word});
+    }
+    for(const m of normalized.matchAll(/\b(\d{1,2}(?:[ .]\d{3})?|\d{3,4}|(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez) mil)\s*(?:anos\s+)?(?:antes de cristo|a\.?\s*c\.?)/gi)){
+      candidates.push({index:m.index,title:m[1].toUpperCase()+' a. C.',sub:'',word:null});
+    }
+    candidates.sort((a,b)=>a.index-b.index);
+    for(const x of candidates){
+      const at=r.a+(r.b-r.a)*x.index/Math.max(1,normalized.length);
+      if(seenAuto.has(x.title)||out.some(l=>Math.abs(l.at-at)<4))continue;
+      seenAuto.add(x.title);out.push({at,b:at+4,title:x.title,sub:x.sub,word:null});
+    }
+  }
   labelCards.cache=out;labelCards.key=txt+'|'+((typeof config!=='undefined'&&config)?config.at+'/'+config.intro:'');labelCards.rows=rows;
   return out;
 }
@@ -6831,7 +6852,8 @@ function drawCardsVignettes(t){
   if(!shown.length)return;
   const n=grp.items.length;
   const out=ease((grp.b-t)/.3);
-  const relation=n===2&&/convierte|transforma|\ben\b/i.test(rows[grp.items[0].cue.row]?.text||'');
+  const names=grp.items.map(it=>norm(String(it.cue.k||it.cue.name||''))).join(' ');
+  const relation=n===2&&(/imhotep/.test(names)&&/mastaba/.test(names)||/convierte|transforma|\ben\b/i.test(rows[grp.items[0].cue.row]?.text||''));
   const gap=W*(relation?.085:.025);
   const maxW=n===1?W*clamp(num('bigVignette')||58,30,90)/100:(W*.9-gap*(n-1))/n;
   const maxH=n===1?H*.62:H*.5;
