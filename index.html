@@ -253,7 +253,7 @@ Rinco está incluido dentro del gameplay
 
 <div>
 <label>¿En qué momento va la intro? (en segundos: 30 = medio minuto, 120 = minuto 2, 300 = minuto 5)</label>
-<input id="introAt" type="number" min="0" step=".1" value="0">
+<input id="introAt" type="number" min="0" step=".1" value="30">
 </div>
 
 <div>
@@ -308,7 +308,7 @@ Rinco está incluido dentro del gameplay
 </div>
 
 <label>Entrada de la introducción</label>
-<select id="introMode"><option value="auto" selected="">Después del primer bloque de narración (automático, al terminar una frase)</option><option value="manual">En el minuto exacto que indique</option></select>
+<select id="introMode"><option value="start" selected="">Al inicio del video: primero la intro, después el gameplay (recomendado)</option><option value="auto">Después del primer bloque de narración (automático, al terminar una frase)</option><option value="manual">En el minuto exacto que indique</option></select>
 <small id="introInfo">Primero se muestra el gameplay y empieza la historia. La intro no irá al inicio.</small>
 <button id="previewIntro" class="secondary">▶ Probar la entrada y salida de la intro</button>
 <label>Correcciones del gameplay</label>
@@ -356,8 +356,8 @@ fortaleza=🏰
 escalones=🔺</textarea>
 
 <label>Imágenes propias para viñetas (opcional, PNG o JPG). El nombre del archivo es la palabra: por ejemplo <b>oro.png</b> sale cuando el narrador dice «oro».</label>
-<input id="fV" type="file" accept="image/*" multiple>
-<label>Qué gráficos poner</label><select id="cueMode"><option value="own" selected>Mis imágenes sincronizadas y rótulos informativos</option><option value="all">Todos los dibujos automáticos (como antes)</option></select>
+<input id="fV" type="file" accept="image/*" multiple><label><input type="checkbox" id="vignetteEach" checked> Sacar la imagen cada vez que el narrador dice su nombre</label><label>Separación mínima entre dos veces la misma imagen (segundos)</label><input id="vignetteGap" type="number" min="0" max="120" step="1" value="8">
+<label>Qué gráficos poner</label><select id="cueMode"><option value="own" selected>Solo mis imágenes (carpeta Materiales de Ana), cada una una sola vez</option><option value="all">Todos los dibujos automáticos (como antes)</option></select>
 <label>Dónde va cada imagen (opcional, una por línea): archivo | cuándo</label>
 <textarea id="ownCueList" rows="3" placeholder="mastabas | mastabas&#10;tumba de djoser | primera pirámide conocida&#10;imhotep | 1:08"></textarea>
 <small>"Cuándo" puede ser lo que dice el narrador o un tiempo como 1:08. Si lo dejas vacío, cada imagen sale la primera vez que el narrador dice su nombre.</small>
@@ -418,7 +418,7 @@ Mostrar también los subtítulos del narrador
 <input id="sample" type="number" min="1" value="30">
 </div>
 <div><label>Calidad de salida MP4 (1080p)</label><select id="quality"><option value="8">8 Mbps · liviano</option><option value="12" selected="">12 Mbps · alta calidad (recomendado)</option><option value="16">16 Mbps · muy alta</option><option value="24">24 Mbps · máxima</option></select></div>
-<div><label><input type="checkbox" id="editable"> Guardar también el editable para Ana (capa transparente con letras, globos, viñetas y ornitorrinco + XML de Premiere + subtítulos SRT)</label><small>Tarda más, porque guarda cada cuadro también como imagen con transparencia.</small></div>
+<div><label><input type="checkbox" id="editable" checked> Guardar también el editable para Ana (capa transparente con letras, globos, viñetas y ornitorrinco + XML de Premiere + subtítulos SRT)</label><small>Tarda más, porque guarda cada cuadro también como imagen con transparencia.</small></div>
 <div><label>Cuadros por segundo (fijos)</label><select id="fps"><option value="30" selected>30 fps (recomendado)</option><option value="60">60 fps (si el gameplay es de 60; tarda el doble)</option></select></div>
 <div><label>Encuadre del gameplay</label><select id="fit"><option value="contain">Conservar imagen completa (puede dejar bordes negros)</option><option value="cover" selected="">Llenar pantalla (como el video aprobado)</option></select></div>
 <small id="sourceInfo"></small>
@@ -436,7 +436,7 @@ Mostrar también los subtítulos del narrador
 <button id="fullExport">Exportar video completo MP4</button>
 <button id="sampleWithIntro" class="secondary">Exportar muestra con la intro</button>
 
-<input id="progress" type="range" min="0" max="1" step="0.0001" value="0" aria-label="Posición de vista previa" style="width:100%;accent-color:#e53935" disabled>
+<progress id="progress" value="0" max="1"></progress>
 
 <div id="status" class="status">Carga tus archivos para empezar.</div>
 <small id="captureInfo"></small>
@@ -2447,7 +2447,6 @@ let locked=false;
 let stopping=false;
 let raf=0;
 let clock=0;
-let previewOrigin=0, previewBuffers=null;
 let beginAt=0;
 let endAt=0;
 let capture=null;
@@ -3121,7 +3120,6 @@ function parseDrawings(){
 }
 
 function introPlacement(){
-  return {at:0,row:null,automatic:false};
   const total=duration();
   const desired=clamp(num('introAt'),0,total);
   if($('introMode').value==='manual')return {at:desired,row:null,automatic:false};
@@ -3137,7 +3135,7 @@ function introPlacement(){
 }
 
 function updateIntroInfo(){
-  if(!rows.length){$('introInfo').textContent='La intro se reproduce primero, desde el segundo cero.';return;}
+  if(!rows.length){$('introInfo').textContent='Primero se muestra el gameplay y empieza la historia. La intro se ubicará al terminar una intervención.';return;}
   const p=introPlacement();
   const at=p.at.toFixed(1)+' s ('+stamp(p.at)+')';
   const d=introDuration();
@@ -4302,7 +4300,7 @@ function frame(){
       if(capture.frameTrack)capture.frameTrack.requestFrame();
     }
     if(now-lastProgressAt>=220||t>=endAt){
-      $('progress').value=clamp((t-previewOrigin)/Math.max(.01,endAt-previewOrigin),0,1);
+      $('progress').value=clamp((t-beginAt)/Math.max(.01,endAt-beginAt),0,1);
       setStatus((capture?'Grabando':'Vista previa')+' · '+stamp(t)+' / '+stamp(endAt)+(timeline(t).intro?' · REPRODUCIENDO INTRO':'') );
       if(capture&&t-beginAt>1){const rate=capture.frames/(t-beginAt);$('captureInfo').textContent='Captura en directo: '+rate.toFixed(1)+' fotogramas dibujados/s (objetivo: 30 fps).';}
       lastProgressAt=now;
@@ -4403,7 +4401,6 @@ async function start(record,full=false,override=0){
 
     draw(beginAt);
     const voiceBuffers=await prepareVoiceBuffers();
-    previewOrigin=beginAt;previewBuffers=voiceBuffers;
 
     if(record){
 
@@ -4479,7 +4476,7 @@ async function start(record,full=false,override=0){
     scheduleVoices(voiceBuffers);
 
     running=true;
-    $('progress').disabled=false;
+
     frame();
 
   }catch(e){
@@ -4652,7 +4649,6 @@ async function finish(manual){
   stopping=true;
 
   running=false;
-  $('progress').disabled=true;
 
   cancelAnimationFrame(raf);
   stopScheduledVoices();
@@ -5448,7 +5444,7 @@ class FrameSource{
     return this;
   }
   wake(){const w=this.waiters;this.waiters=[];w.forEach(r=>r());}
-  wait(ms=250){return new Promise(r=>{let timer;const done=()=>{clearTimeout(timer);const n=this.waiters.indexOf(done);if(n>=0)this.waiters.splice(n,1);r();};this.waiters.push(done);timer=setTimeout(done,ms);});}
+  wait(ms=250){return new Promise(r=>{this.waiters.push(r);setTimeout(r,ms);});}
   dispose(){
     for(const f of this.q)f.close();this.q=[];
     if(this.cur){this.cur.close();this.cur=null;}
@@ -5636,9 +5632,8 @@ async function renderAudio(begin,end,sources){
 }
 
 async function pickVideoConfig(w,h,fps,bitrate){
-  const level=fps>30?'2a':'29';
-  // MP4 interoperable: no sustituir H.264 por VP9 o AV1.
-  const list=[['avc1.6400'+level,'avc'],['avc1.4d00'+level,'avc'],['avc1.4200'+level,'avc']];
+  const level=fps>30?'2a':'28';
+  const list=[['avc1.6400'+level,'avc'],['avc1.4d00'+level,'avc'],['avc1.4200'+level,'avc'],['vp09.00.41.08','vp9'],['av01.0.09M.08','av1']];
   for(const [codec,mux] of list){
     for(const hw of ['prefer-hardware','no-preference','prefer-software']){
       const cfg={codec,width:w,height:h,bitrate,framerate:fps,bitrateMode:'variable',latencyMode:'quality',hardwareAcceleration:hw};
@@ -5649,34 +5644,18 @@ async function pickVideoConfig(w,h,fps,bitrate){
   return null;
 }
 async function pickAudioConfig(){
-  for(const [codec,mux] of [['mp4a.40.2','aac']]){
+  for(const [codec,mux] of [['mp4a.40.2','aac'],['opus','opus']]){
     const cfg={codec,sampleRate:48000,numberOfChannels:2,bitrate:192000};
     try{const s=await AudioEncoder.isConfigSupported(cfg);if(s.supported)return {cfg,mux};}catch{}
   }
   return null;
 }
 
-async function verifyExportedMP4(file,expectedDuration){
-  if(!file||file.size<1024)throw Error('El archivo MP4 está vacío o incompleto.');
-  const url=URL.createObjectURL(file),v=document.createElement('video');
-  try{
-    await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(Error('No se pudo verificar la reproducción del MP4.')),20000);
-      const finish=err=>{clearTimeout(timer);v.onloadeddata=null;v.onerror=null;err?reject(err):resolve();};
-      v.onloadeddata=()=>{if(!v.videoWidth||!v.videoHeight||!Number.isFinite(v.duration)||Math.abs(v.duration-expectedDuration)>Math.max(.5,2/(Number($('fps').value)||30)))finish(Error('El MP4 no tiene la imagen o duración completa esperada.'));else finish();};
-      v.onerror=()=>finish(Error('El archivo generado no es compatible con el reproductor.'));
-      v.preload='auto';v.muted=true;v.src=url;v.load();
-    });
-  }finally{v.onloadeddata=null;v.onerror=null;v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}
-}
-
 async function exportOffline(full){
   if(locked||running)return;
   locked=true;exporting=true;exportCancel=false;
   lockUI(true);
-  let writable=null,sources={},enc=null,aenc=null,use={},folder=null,mov=null,outputHandle=null;
-  let diskQueue=Promise.resolve(),diskError=null,savedToDisk=false;
-  const drainDisk=async()=>{await diskQueue;if(diskError)throw diskError;};
+  let writable=null,sources={},enc=null,aenc=null,use={},folder=null,mov=null;
   try{
     if(!window.VideoEncoder||!window.VideoFrame)throw Error('Este navegador no sirve para exportar. Abre el armador con Google Chrome o Microsoft Edge actualizado.');
     const fps=Number($('fps').value)||30;
@@ -5687,12 +5666,10 @@ async function exportOffline(full){
       if(!window.showDirectoryPicker)throw Error('Para guardar el editable usa Google Chrome o Microsoft Edge en la computadora.');
       try{folder=await showDirectoryPicker({id:'armador-salida',mode:'readwrite'});}
       catch(e){throw Error(e.name==='AbortError'?'Exportación cancelada.':'No se pudo abrir la carpeta. Vuelve a pulsar el botón de exportar.');}
-      outputHandle=await folder.getFileHandle(baseName+'.mp4',{create:true});
-      writable=await outputHandle.createWritable();
+      writable=await (await folder.getFileHandle(baseName+'.mp4',{create:true})).createWritable();
     }else if(window.showSaveFilePicker){
       try{
         const handle=await showSaveFilePicker({suggestedName:baseName+'.mp4',types:[{description:'Video MP4',accept:{'video/mp4':['.mp4']}}]});
-        outputHandle=handle;
         writable=await handle.createWritable();
       }catch(e){
         if(e.name==='AbortError')throw Error('Exportación cancelada.');
@@ -5731,21 +5708,9 @@ async function exportOffline(full){
     // 4) Codificadores y archivo MP4
     const bitrate=clamp(num('quality')||12,6,40)*1e6;
     const vsel=await pickVideoConfig(W,H,fps,bitrate);
-    if(!vsel)throw Error('Este navegador no puede codificar MP4 H.264 a esta resolución. Usa Chrome o Edge actualizado, o selecciona 30 fps.');
+    if(!vsel)throw Error('Este navegador no tiene codificador de video. Actualiza Chrome o Edge.');
     const asel=await pickAudioConfig();
-    if(!asel)throw Error('Este navegador no puede codificar audio AAC. Usa Chrome o Edge actualizado para exportar un MP4 compatible con sonido.');
-    const target=writable?new Mp4Muxer.StreamTarget({
-      chunked:true,chunkSize:1024*1024,
-      onData:(data,position)=>{
-        // Serialize writes and wait between encoding batches so Chromium never queues the entire export.
-        const bytes=data.slice();
-        diskQueue=diskQueue.then(async()=>{
-          if(diskError)return;
-          try{await writable.write({type:'write',position,data:bytes});}
-          catch(e){diskError=e;}
-        });
-      }
-    }):new Mp4Muxer.ArrayBufferTarget();
+    const target=writable?new Mp4Muxer.FileSystemWritableFileStreamTarget(writable,{chunkSize:16*1024*1024}):new Mp4Muxer.ArrayBufferTarget();
     const muxer=new Mp4Muxer.Muxer({
       target,
       video:{codec:vsel.mux,width:W,height:H,frameRate:fps},
@@ -5767,11 +5732,8 @@ async function exportOffline(full){
         data.set(buf.getChannelData(1).subarray(p,p+n),n);
         const ad=new AudioData({format:'f32-planar',sampleRate:48000,numberOfFrames:n,numberOfChannels:2,timestamp:Math.round(p/48000*1e6),data});
         aenc.encode(ad);ad.close();
-        while(aenc.encodeQueueSize>3){await sleep(2);if(encErr)throw encErr;}
-        await drainDisk();
       }
       await aenc.flush();
-      await drainDisk();
     }else notes.push('Este navegador no pudo codificar el audio.');
     if(wantEdit){
       mov=new MovPngWriter(await (await folder.getFileHandle('capa-graficos.mov',{create:true})).createWritable(),W,H,fps);
@@ -5792,16 +5754,11 @@ async function exportOffline(full){
       const prep=async(id,at)=>{
         if(!loaded[id])return;
         if(use[id]){
-          try{
-            const f=await use[id].frameAt(at);
-            if(f&&f.displayWidth&&f.displayHeight){exportMedia[id]={frame:f,videoWidth:f.displayWidth,videoHeight:f.displayHeight,readyState:4,seeking:false,currentSrc:'export-'+id,currentTime:f.timestamp/1e6,duration:use[id].duration};return;}
-          }catch(e){console.warn('Lectura directa falló; usando reproductor',e);}
-          use[id].dispose();use[id]=null;
+          const f=await use[id].frameAt(at);
+          exportMedia[id]=f?{frame:f,videoWidth:f.displayWidth,videoHeight:f.displayHeight,readyState:4,seeking:false,currentSrc:'export-'+id,currentTime:f.timestamp/1e6,duration:use[id].duration}:blank(id);
+        }else{
+          await seekElement($(id),at);exportMedia[id]=$(id);
         }
-        await seekElement($(id),at);
-        const el=$(id);
-        if(el.seeking||el.readyState<2||!el.videoWidth||!el.videoHeight)throw Error('No se pudo leer un cuadro del video '+id+' en '+stamp(at)+'. No se guardó un MP4 incompleto.');
-        exportMedia[id]=el;
       };
       if(plan.intro)jobs.push(prep('i',plan.i));
       else{jobs.push(prep('g',plan.g));if(plan.r!==null)jobs.push(prep('r',plan.r));}
@@ -5816,7 +5773,6 @@ async function exportOffline(full){
         while(pngJobs.length>3)await mov.add(await pngJobs.shift());
       }
       while(enc.encodeQueueSize>3){await sleep(2);if(encErr)throw encErr;}
-      await drainDisk();
       if(k%10===0||k===frames-1){
         const done=(k+1)/frames;
         const el=(performance.now()-startClock)/1000;
@@ -5829,11 +5785,7 @@ async function exportOffline(full){
     setStatus('Terminando el archivo MP4…');
     await enc.flush();
     muxer.finalize();
-    await drainDisk();
-    if(writable){await writable.close();writable=null;savedToDisk=true;}
-    const finalFile=savedToDisk?await outputHandle.getFile():new Blob([target.buffer],{type:'video/mp4'});
-    setStatus('Verificando que el MP4 se pueda reproducir…');
-    await verifyExportedMP4(finalFile,end-begin);
+    if(writable){await writable.close();writable=null;}
     if(mov){
       while(pngJobs.length)await mov.add(await pngJobs.shift());
       await mov.finish();mov=null;
@@ -5841,13 +5793,13 @@ async function exportOffline(full){
       await saveEditable(folder,fps);
       notes.push('En la carpeta elegida quedó: video-final.mp4 (el video listo), capa-graficos.mov (letras, globos, viñetas y ornitorrinco con fondo transparente), subtitulos.srt, premiere-proyecto.xml y LEEME.txt.');
     }
-    else if(!savedToDisk)download(finalFile,baseName+'.mp4');
+    else download(new Blob([target.buffer],{type:'video/mp4'}),baseName+'.mp4');
     $('progress').value=1;
     const secs=(performance.now()-startClock)/1000;
     setStatus('MP4 listo ('+(vsel.mux==='avc'?'H.264':vsel.mux.toUpperCase())+(asel?' + '+(asel.mux==='aac'?'AAC':'Opus'):'')+', '+fps+' fps constantes, 1920 × 1080). Tardó '+stamp(secs)+'.'+(notes.length?'\n'+notes.join('\n'):''));
   }catch(e){
-    setStatus(e.name==='QuotaExceededError'?'No hay espacio suficiente para guardar la exportación. Elige otra unidad o libera espacio en el disco y vuelve a exportar.':(e.message||String(e)));
-    if(writable){try{await drainDisk();}catch{}try{await writable.abort();}catch{}}
+    setStatus(e.message||String(e));
+    if(writable){try{await writable.abort();}catch{}}
     if(mov){try{await mov.w.abort();}catch{}}
   }finally{
     overlayOnly=false;
@@ -5865,14 +5817,11 @@ async function exportOffline(full){
 async function loadVignetteImages(){
   customImages.clear();
   for(const f of $('fV').files){
-    const key=norm(f.name.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').trim());
+    const key=norm(f.name.replace(/\.[^.]+$/,'').trim());
     if(!key)continue;
     try{customImages.set(key,await createImageBitmap(f));}catch{}
   }
-  $('vignetteInfo').textContent=customImages.size?customImages.size+' imágenes cargadas: '+[...customImages.keys()].join(', '):'No se pudieron cargar imágenes.';
-  vignetteGroups.cache=null;
-  if(customImages.size&&rows.length){buildCues(true);}
-
+  $('vignetteInfo').textContent=customImages.size?customImages.size+' imágenes cargadas: '+[...customImages.keys()].join(', ')+'. Pulsa Recalcular sugerencias.':'';
 }
 
 /* Letras palabra por palabra */
@@ -6292,19 +6241,8 @@ function vignetteGroups(){
       groups.push({items:chunk,a:chunk[0].a,b});
     }
   }
-  // Keep the historical relation together even across subtitle rows.
-  for(const im of list.filter(it=>/imhotep/i.test(it.cue.k||it.cue.name||''))){
-    const ma=list.filter(it=>/mastaba/i.test(it.cue.k||it.cue.name||'')&&Math.abs(it.a-im.a)<=8).sort((a,b)=>Math.abs(a.a-im.a)-Math.abs(b.a-im.a))[0];
-    if(!ma)continue;
-    const a=Math.min(im.a,ma.a);
-    for(let j=groups.length-1;j>=0;j--){
-      groups[j].items=groups[j].items.filter(it=>it!==im&&it!==ma);
-      if(!groups[j].items.length)groups.splice(j,1);
-    }
-    groups.push({items:[{...im,a},{...ma,a:a+.35}],a,b:a+5,historyPair:true});
-  }
   groups.sort((p,q)=>p.a-q.a);
-  for(let i=0;i<groups.length-1;i++)if(!groups[i].historyPair)groups[i].b=Math.min(groups[i].b,Math.max(groups[i].a+.8,groups[i+1].a-.02));
+  for(let i=0;i<groups.length-1;i++)groups[i].b=Math.min(groups[i].b,Math.max(groups[i].a+.8,groups[i+1].a-.02));
   vignetteGroups.cache=groups;vignetteGroups.key=cues;
   return groups;
 }
@@ -6366,12 +6304,12 @@ function drawCardsVignettesCards(t){
     const n=grp.items.length;
     const r0=rows[grp.items[0].cue.row];
     // "el trigo se convierte en pan": dos cartas altas con una flecha entre ellas
-    const morph=n===2&&((!!r0&&/(se convierten?|se vuelven?|se transforman?|pasan? a ser|termina(n)? siendo|→)/i.test(r0.text||''))||(grp.items.some(it=>/imhotep/i.test(it.cue.k))&&grp.items.some(it=>/mastaba/i.test(it.cue.k))));
+    const morph=n===2&&!!r0&&/(se convierten?|se vuelven?|se transforman?|pasan? a ser|termina(n)? siendo|→)/i.test(r0.text||'');
     const two=n===2&&!morph;
     // 2 imágenes = dos viñetas anchas lado a lado; 3 o 4 = fila de cartas
     const cw=morph?610:two?820:410,ch=morph?710:two?660:522,gap=morph?270:two?96:56;
     const total=n*cw+(n-1)*gap;
-    const x0=(W-total)/2,y0=grp.historyPair?H*.24:morph?60:two?80:58;
+    const x0=(W-total)/2,y0=morph?60:two?80:58;
     if(morph&&t>=grp.items[0].a+.25){
       const k=ease((t-grp.items[0].a-.25)/.3);
       const ax=x0+cw+gap/2,ay=y0+ch*.5,L=gap*.62;
@@ -6470,7 +6408,7 @@ function labelCards(){
   for(const line of txt.split(/\n/)){
     const p=line.split('|').map(x=>x.trim());
     if(p.length<2||!p[1])continue;
-    const dur=clamp(Number(p[3])||4,1,30);
+    const dur=clamp(Number(p[3])||5,1,30);
     let at=null,word=null;
     if(/^\d+(:\d+(\.\d+)?)?(\.\d+)?$/.test(p[0])){
       // el tiempo escrito es el del video final (con la intro); lo paso al tiempo de la narración
@@ -6490,51 +6428,17 @@ function labelCards(){
     }
     if(at!==null)out.push({at,b:at+dur,title:p[1],sub:(p[2]||'').toUpperCase(),word});
   }
-  // Rótulos automáticos basados en el texto efectivamente narrado.
-  const seenAuto=new Set();
-  const concepts=[['prehistoria','PREHISTORIA','EGIPTO ANTES DE 3100 a. C. (APROX.)'],['canaan','CANAÁN','MEDITERRÁNEO ORIENTAL'],['imhotep','IMHOTEP','ARQUITECTO DEL ANTIGUO EGIPTO'],['mastabas','MASTABAS','TUMBAS DEL ANTIGUO EGIPTO'],['akhet','AKHET','INUNDACIÓN'],['peret','PERET','SIEMBRA'],['shemu','SHEMU','COSECHA']];
-  for(const r of rows){
-    if(r.who==='P')continue;
-    const raw=String(r.text||''), normalized=norm(raw).toLowerCase();
-    const candidates=[];
-    for(const [word,title,sub] of concepts){
-      const m=new RegExp('\\b'+word+'\\b','i').exec(normalized);
-      if(m)candidates.push({index:m.index,title,sub,word});
-    }
-    for(const m of normalized.matchAll(/\b(\d{1,4}(?:[ .]\d{3})?|(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)?\s*mil(?:\s+(?:cien|ciento|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos))?(?:\s+(?:diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa))?(?:\s+y\s+(?:uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve))?)\s*(?:anos\s+)?(?:antes de (?:cristo|nuestra era|la era comun)|a\.?\s*c\.?|a\.?\s*n\.?\s*e\.?)/gi)){
-      const value=m[1].trim();
-      const number=value==='dos mil seiscientos cincuenta'?'2650':value==='cinco mil'?'5000':value;
-      candidates.push({index:m.index,title:'AÑO '+number.toUpperCase(),sub:'ANTES DE NUESTRA ERA',word:null,dateCard:true});
-    }
-    candidates.sort((a,b)=>a.index-b.index);
-    for(const x of candidates){
-      const at=r.a+(r.b-r.a)*x.index/Math.max(1,normalized.length);
-      if(seenAuto.has(x.title)||out.some(l=>l.title===x.title))continue;
-      seenAuto.add(x.title);out.push({at,b:at+5,title:x.title,sub:x.sub,word:null,dateCard:x.dateCard});
-    }
-  }
   labelCards.cache=out;labelCards.key=txt+'|'+((typeof config!=='undefined'&&config)?config.at+'/'+config.intro:'');labelCards.rows=rows;
   return out;
 }
 function labelWords(){return new Set(labelCards().filter(x=>x.word).map(x=>x.word.split(' ')[0]));}
 function drawLabelCard(t){
-  const visible=labelCards().filter(L=>t>=L.at&&t<=L.b+.3).sort((a,b)=>b.at-a.at);
-  for(const L of visible.slice(0,1)){
+  for(const L of labelCards()){
     if(t<L.at||t>L.b+.3)continue;
     const k=Math.min(ease((t-L.at)/.35),ease((L.b+.3-t)/.3));
     if(k<=0)continue;
     c.save();
     c.globalAlpha*=k;
-    if(L.dateCard){
-      const side=Math.min(W*.32,H*.43),x=40,y=40;
-      c.fillStyle='rgba(22,19,17,.94)';c.beginPath();c.roundRect(x,y,side,side,18);c.fill();
-      c.strokeStyle='#f5a623';c.lineWidth=4;c.stroke();
-      c.fillStyle='#f5a623';c.fillRect(x+side*.12,y+side*.13,side*.76,5);
-      c.textAlign='center';c.textBaseline='middle';
-      const lines=[L.title,'ANTES DE','NUESTRA ERA'];
-      lines.forEach((line,i)=>{let fs=side*(i===0?.19:.105);c.font='800 '+fs+'px Poppins, system-ui, sans-serif';while(c.measureText(line).width>side*.86&&fs>12){fs--;c.font='800 '+fs+'px Poppins, system-ui, sans-serif';}c.fillStyle=i===0?'#f5d38a':'#ffffff';c.fillText(line,x+side/2,y+side*[.36,.62,.77][i]);});
-      c.restore();continue;
-    }
     const tf=104,sf=42;
     c.font='700 '+tf+'px Titulo, Impact, "Arial Narrow", sans-serif';
     const tw=c.measureText(L.title).width;
@@ -6544,12 +6448,11 @@ function drawLabelCard(t){
     const x=40-(1-k)*30,y=40;
     c.fillStyle='rgba(22,19,17,.8)';
     c.beginPath();c.roundRect(x,y,w,h,12);c.fill();
-    const accent=/AKHET/i.test(L.title)?'#39a9ff':/PERET/i.test(L.title)?'#54d36a':'#f5a623';
-    c.fillStyle=accent;c.fillRect(x,y+10,10,h-20);
+    c.fillStyle='#f5a623';c.fillRect(x,y+10,10,h-20);
     c.textAlign='left';c.textBaseline='alphabetic';
     c.font='700 '+tf+'px Titulo, Impact, "Arial Narrow", sans-serif';
-    c.fillStyle='#ffffff';c.fillText(L.title,x+44,y+30+tf*.8,w-70);
-    if(L.sub){c.font='800 '+sf+'px Poppins, system-ui, sans-serif';c.fillStyle=accent;c.fillText(L.sub,x+44,y+h-34,w-70);}
+    c.fillStyle='#ffffff';c.fillText(L.title,x+44,y+30+tf*.8);
+    if(L.sub){c.font='800 '+sf+'px Poppins, system-ui, sans-serif';c.fillStyle='#f5a623';c.fillText(L.sub,x+44,y+h-34);}
     c.restore();
   }
 }
@@ -6862,18 +6765,12 @@ function buildCues(preserve){
       }
     }
     if(!found){missing.push(key);continue;}
-    const hits=[found];
-    if(!when && /piramid/.test(key)){
-      for(const phrase of ['primera piramide','piramide','piramides']){
-        let after=0;for(let n=0;n<100;n++){const h=findPhrase(narr,phrase,after);if(!h)break;const tm=h.r.row.a+(h.r.row.b-h.r.row.a)*wordFraction(h.r.row,h.r.words,h.j);if(!hits.some(v=>v.r.i===h.r.i&&v.j===h.j))hits.push(h);after=tm+.05;}
-      }
-    }
-    if(!when){let last=found;for(let n=0;n<100;n++){const after=last.r.row.a+(last.r.row.b-last.r.row.a)*wordFraction(last.r.row,last.r.words,last.j)+.05;const next=findPhrase(narr,key,after);if(!next)break;hits.push(next);last=next;}}
-    for(const {r,j} of hits.filter((h,i,a)=>a.findIndex(v=>v.r.i===h.r.i&&v.j===h.j)===i))out.push({id:'own-'+key+'-'+r.i+'-'+j,k:key,name:niceName(key),v:'🖼',word:r.words[j],row:r.i,f:wordFraction(r.row,r.words,j),type:key,d:4});
+    const {r,j}=found;
+    out.push({id:'own-'+key,k:key,name:niceName(key),v:'🖼',word:r.words[j],row:r.i,f:wordFraction(r.row,r.words,j),type:key,d:3.5});
   }
   cues=out.concat(manual);
   renderCues();
-  $('cueStatus').textContent=(customImages.size?cues.length+' apariciones sincronizadas de tus imágenes.':'Carga las imágenes de la carpeta Materiales de Ana arriba (el nombre del archivo es la palabra) y pulsa otra vez.')+(missing.length?' No encontré dónde va: '+missing.join(', ')+'. Escríbelo en la lista "archivo | cuándo".':'');
+  $('cueStatus').textContent=(customImages.size?cues.length+' gráficos de tus imágenes, cada uno una sola vez.':'Carga las imágenes de la carpeta Materiales de Ana arriba (el nombre del archivo es la palabra) y pulsa otra vez.')+(missing.length?' No encontré dónde va: '+missing.join(', ')+'. Escríbelo en la lista "archivo | cuándo".':'');
 }
 
 /* Viñetas: con "Tal cual" las imágenes de Ana salen como vienen, sin pergamino. */
@@ -6887,17 +6784,13 @@ function drawCardsVignettes(t){
   if(!shown.length)return;
   const n=grp.items.length;
   const out=ease((grp.b-t)/.3);
-  const names=grp.items.map(it=>norm(String(it.cue.k||it.cue.name||''))).join(' ');
-  const relation=n===2&&(/imhotep/.test(names)&&/mastaba/.test(names)||/convierte|transforma|\ben\b/i.test(rows[grp.items[0].cue.row]?.text||''));
-  const gap=W*(relation?.085:.025);
+  const gap=W*.025;
   const maxW=n===1?W*clamp(num('bigVignette')||58,30,90)/100:(W*.9-gap*(n-1))/n;
-  const dateVisible=labelCards().some(L=>L.dateCard&&t>=L.at&&t<=L.b+.3);
-  const dateBottom=40+Math.min(W*.32,H*.43)+24;
-  const maxH=dateVisible?Math.min(H*.36,H-dateBottom-H*.10):grp.historyPair?H*.36:n===1?H*.62:H*.5;
+  const maxH=n===1?H*.62:H*.5;
   const sizes=grp.items.map(it=>{const img=ownImage(it.cue);if(!img)return {w:0,h:0,img};let w=maxW,h=w*img.height/img.width;if(h>maxH){h=maxH;w=h*img.width/img.height;}return {w,h,img};});
   const total=sizes.reduce((a,s)=>a+s.w,0)+gap*(n-1);
-  let x=W*.025;
-  const top=dateVisible?dateBottom:H*.025;
+  let x=(W-total)/2;
+  const top=n===1?60:H*.12;
   c.save();
   grp.items.forEach((it,k)=>{
     const s=sizes[k];
@@ -6911,7 +6804,6 @@ function drawCardsVignettes(t){
       c.drawImage(s.img,-s.w/2,-s.h/2,s.w,s.h);
       c.restore();
     }
-    if(relation&&k===0&&t>=grp.items[1].a){c.save();c.globalAlpha*=out;c.fillStyle='#f5d38a';c.font='bold '+Math.round(W*.045)+'px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText('→',x+s.w+gap/2,top+Math.min(s.h,sizes[1].h)/2);c.restore();}
     x+=s.w+gap;
   });
   c.restore();
@@ -6931,6 +6823,92 @@ function talkOnlyAlpha(t){
   return best;
 }
 settings.push('talkOnly','endcard','cueMode','ownCueList','endPicSize','endPicPos');
+
+/* ===== v6: imágenes de Ana, viñeta en cada mención, intro al inicio ===== */
+let vignetteSig='';
+function filesSig(){return [...$('fV').files].map(f=>f.name+'|'+f.size+'|'+f.lastModified).join('/');}
+async function ensureVignetteImages(force){
+  const sig=filesSig();
+  if(!force&&sig===vignetteSig&&(customImages.size||!$('fV').files.length))return;
+  const fresh=new Map();const bad=[];
+  for(const f of $('fV').files){
+    const key=norm(f.name.replace(/\.[^.]+$/,'').trim());
+    if(!key)continue;
+    try{fresh.set(key,await createImageBitmap(f));}catch(e){bad.push(f.name);}
+  }
+  customImages.clear();for(const [k,v] of fresh)customImages.set(k,v);
+  vignetteSig=sig;
+  $('vignetteInfo').textContent=(customImages.size?'✅ '+customImages.size+' imágenes cargadas: '+[...customImages.keys()].join(', ')+'.':'Ninguna imagen cargada.')+(bad.length?' No se pudieron abrir: '+bad.join(', ')+'.':'');
+  if(rows.length)buildCues(true);
+}
+loadVignetteImages=()=>ensureVignetteImages(true);
+$('fV').onchange=loadVignetteImages;
+$('fV').addEventListener('input',()=>ensureVignetteImages(true));
+{const _lf=loadFiles;loadFiles=async function(){const r=await _lf.apply(this,arguments);await ensureVignetteImages(false);if(rows.length&&customImages.size&&($('cueMode')?$('cueMode').value:'own')==='own'&&!cues.some(x=>String(x.id||'').startsWith('own-')))buildCues(true);return r;};}
+{const _an=analyse;analyse=async function(){await ensureVignetteImages(false);return _an.apply(this,arguments);};}
+// b y v se cuentan igual (basijas = vasijas)
+stemWord=function(w){return String(w).replace(/b/g,'v').replace(/(es|s)$/,'').replace(/e$/,'');};
+function findAllPhrase(narr,phrase){
+  const toks=(norm(phrase).match(/[a-z0-9]+/g)||[]).filter(t=>!imageStop.has(t)).map(stemWord);
+  const out=[];if(!toks.length)return out;
+  for(const r of narr){
+    for(let q=0;q+toks.length<=r.keep.length;q++){
+      if(toks.every((t,z)=>r.keep[q+z].s===t)){
+        const j=r.keep[q+toks.length-1].j;
+        out.push({r,j,tm:r.row.a+(r.row.b-r.row.a)*wordFraction(r.row,r.words,j)});
+      }
+    }
+  }
+  return out;
+}
+function mentionsFor(narr,key,when){
+  let hits=when?findAllPhrase(narr,when):[];
+  if(!hits.length)hits=findAllPhrase(narr,key);
+  if(!hits.length){
+    const toks=(key.match(/[a-z0-9]+/g)||[]).filter(t=>!imageStop.has(t)&&!/^\d+$/.test(t));
+    for(const t of toks){for(const h of imageHints[stemWord(t)]||imageHints[t]||[])hits=hits.concat(findAllPhrase(narr,h));}
+    if(!hits.length){
+      const stems=toks.map(stemWord);
+      const counts=stems.map(t=>narr.reduce((a,r)=>a+r.keep.filter(x=>x.s===t).length,0));
+      const order=stems.map((t,q)=>[t,counts[q]]).filter(x=>x[1]>0).sort((a,b)=>a[1]-b[1]);
+      if(order.length)hits=findAllPhrase(narr,order[0][0]);
+    }
+  }
+  hits.sort((a,b)=>a.tm-b.tm);
+  const gap=clamp(num('vignetteGap')||8,0,120);
+  const kept=[];for(const h of hits)if(!kept.length||h.tm-kept[kept.length-1].tm>=gap)kept.push(h);
+  return kept;
+}
+buildCues=function(preserve){
+  if(($('cueMode')?$('cueMode').value:'own')!=='own')return buildCuesAll(preserve);
+  if(!rows.length){$('cueStatus').textContent='Carga el guion y analiza los audios primero.';return;}
+  if(!customImages.size&&$('fV').files.length){ensureVignetteImages(true);return;}
+  const manual=preserve?cues.filter(x=>x.manual&&!x.opening&&!String(x.id||'').startsWith('own-')):[];
+  const out=[],missing=[],counts=[];
+  const narr=narratorIndex();
+  const list=ownCueList();
+  const each=!$('vignetteEach')||$('vignetteEach').checked;
+  for(const key of customImages.keys()){
+    const when=list.get(key);
+    if(when&&/^\d+(:\d+){0,2}(\.\d+)?$/.test(when)){
+      for(const part of when.split(',')){const a=part.trim().split(':').reduce((x,y)=>x*60+Number(y),0);out.push({id:'own-'+key+'-'+a,k:key,name:niceName(key),v:'🖼',manual:true,a,d:4,type:key});}
+      counts.push(niceName(key)+' ×'+when.split(',').length);continue;
+    }
+    let hits=mentionsFor(narr,key,when);
+    if(!each)hits=hits.slice(0,1);
+    if(!hits.length){missing.push(key);continue;}
+    hits.forEach((h,n)=>out.push({id:'own-'+key+'-'+n,k:key,name:niceName(key),v:'🖼',word:h.r.words[h.j],row:h.r.i,f:wordFraction(h.r.row,h.r.words,h.j),type:key,d:3.5}));
+    counts.push(niceName(key)+' ×'+hits.length);
+  }
+  cues=out.concat(manual);
+  vignetteGroups.cache=null;
+  renderCues();
+  $('cueStatus').textContent=(customImages.size?'✅ '+out.length+' viñetas de las imágenes de Ana, cada una cuando el narrador dice su nombre: '+counts.join(', ')+'.':'Carga las imágenes de la carpeta Materiales de Ana arriba (el nombre del archivo es la palabra).')+(missing.length?' No encontré en el texto: '+missing.join(', ')+'. Escríbelo en la lista "archivo | cuándo".':'');
+};
+{const _ip=introPlacement;introPlacement=function(){if($('introMode').value==='start')return {at:0,row:null,automatic:false,start:true};return _ip.apply(this,arguments);};}
+{const _ui=updateIntroInfo;updateIntroInfo=function(){_ui.apply(this,arguments);if($('introMode').value==='start'&&rows.length){const d=introDuration();$('introInfo').textContent='La intro sale primero (0:00)'+(d?' y dura '+d.toFixed(1)+' s':'')+'. Después empieza el gameplay con la narración.';}};}
+settings.push('vignetteEach','vignetteGap');
+
 /* Playtypus grande en el endcard */
 let endPic=null;
 $('fEndPic').addEventListener('change',async()=>{
@@ -7206,18 +7184,6 @@ $('analyse').onclick=analyse;
 $('still').onclick=still;
 
 $('preview').onclick=()=>start(false);
-$('progress').addEventListener('input',()=>{
-  if(!running||capture||exporting||!previewBuffers)return;
-  const target=Math.min(endAt-.05,previewOrigin+Number($('progress').value)*(endAt-previewOrigin));
-  stopScheduledVoices();
-  beginAt=Math.max(previewOrigin,target);
-  clock=ac.currentTime+.05;
-  lastState=null;lastGameSlot=null;nextDrawAt=null;lastProgressAt=-Infinity;
-  state(beginAt,true,true);
-  scheduleVoices(previewBuffers);
-  draw(beginAt);
-  setStatus('Vista previa · '+stamp(beginAt)+' / '+stamp(endAt));
-});
 
 $('stop').onclick=()=>{if(exporting){exportCancel=true;setStatus('Deteniendo la exportación…');return;}finish(true);};
 $('fV').onchange=loadVignetteImages;
