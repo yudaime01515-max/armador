@@ -6289,8 +6289,19 @@ function vignetteGroups(){
       groups.push({items:chunk,a:chunk[0].a,b});
     }
   }
+  // Keep the historical relation together even across subtitle rows.
+  for(const im of list.filter(it=>/imhotep/i.test(it.cue.k||it.cue.name||''))){
+    const ma=list.filter(it=>/mastaba/i.test(it.cue.k||it.cue.name||'')&&Math.abs(it.a-im.a)<=8).sort((a,b)=>Math.abs(a.a-im.a)-Math.abs(b.a-im.a))[0];
+    if(!ma)continue;
+    const a=Math.min(im.a,ma.a);
+    for(let j=groups.length-1;j>=0;j--){
+      groups[j].items=groups[j].items.filter(it=>it!==im&&it!==ma);
+      if(!groups[j].items.length)groups.splice(j,1);
+    }
+    groups.push({items:[{...im,a},{...ma,a:a+.35}],a,b:a+5,historyPair:true});
+  }
   groups.sort((p,q)=>p.a-q.a);
-  for(let i=0;i<groups.length-1;i++)groups[i].b=Math.min(groups[i].b,Math.max(groups[i].a+.8,groups[i+1].a-.02));
+  for(let i=0;i<groups.length-1;i++)if(!groups[i].historyPair)groups[i].b=Math.min(groups[i].b,Math.max(groups[i].a+.8,groups[i+1].a-.02));
   vignetteGroups.cache=groups;vignetteGroups.key=cues;
   return groups;
 }
@@ -6357,7 +6368,7 @@ function drawCardsVignettesCards(t){
     // 2 imágenes = dos viñetas anchas lado a lado; 3 o 4 = fila de cartas
     const cw=morph?610:two?820:410,ch=morph?710:two?660:522,gap=morph?270:two?96:56;
     const total=n*cw+(n-1)*gap;
-    const x0=(W-total)/2,y0=morph?60:two?80:58;
+    const x0=(W-total)/2,y0=grp.historyPair?H*.24:morph?60:two?80:58;
     if(morph&&t>=grp.items[0].a+.25){
       const k=ease((t-grp.items[0].a-.25)/.3);
       const ax=x0+cw+gap/2,ay=y0+ch*.5,L=gap*.62;
@@ -6861,11 +6872,11 @@ function drawCardsVignettes(t){
   const relation=n===2&&(/imhotep/.test(names)&&/mastaba/.test(names)||/convierte|transforma|\ben\b/i.test(rows[grp.items[0].cue.row]?.text||''));
   const gap=W*(relation?.085:.025);
   const maxW=n===1?W*clamp(num('bigVignette')||58,30,90)/100:(W*.9-gap*(n-1))/n;
-  const maxH=n===1?H*.62:H*.5;
+  const maxH=grp.historyPair?H*.36:n===1?H*.62:H*.5;
   const sizes=grp.items.map(it=>{const img=ownImage(it.cue);if(!img)return {w:0,h:0,img};let w=maxW,h=w*img.height/img.width;if(h>maxH){h=maxH;w=h*img.width/img.height;}return {w,h,img};});
   const total=sizes.reduce((a,s)=>a+s.w,0)+gap*(n-1);
   let x=(W-total)/2;
-  const top=n===1?60:H*.12;
+  const top=grp.historyPair?H*.28:n===1?60:H*.12;
   c.save();
   grp.items.forEach((it,k)=>{
     const s=sizes[k];
