@@ -356,13 +356,13 @@ fortaleza=🏰
 escalones=🔺</textarea>
 
 <label>Imágenes propias para viñetas (opcional, PNG o JPG). El nombre del archivo es la palabra: por ejemplo <b>oro.png</b> sale cuando el narrador dice «oro».</label>
-<input id="fV" type="file" accept="image/*" multiple><label><input type="checkbox" id="vignetteEach" checked> Sacar la imagen cada vez que el narrador dice su nombre</label><label>Separación mínima entre dos veces la misma imagen (segundos)</label><input id="vignetteGap" type="number" min="0" max="120" step="1" value="8">
+<input id="fV" type="file" accept="image/*" multiple><label><input type="checkbox" id="vignetteOneByOne" checked> Una imagen GRANDE a la vez, como en el video 1 (cada vez que dice un nombre, sale su cuadro grande)</label><label><input type="checkbox" id="vignetteEach" checked> Sacar la imagen cada vez que el narrador dice su nombre</label><label>Separación mínima entre dos veces la misma imagen (segundos)</label><input id="vignetteGap" type="number" min="0" max="120" step="1" value="8">
 <label>Qué gráficos poner</label><select id="cueMode"><option value="own" selected>Solo mis imágenes (carpeta Materiales de Ana), cada una una sola vez</option><option value="all">Todos los dibujos automáticos (como antes)</option></select>
 <label>Dónde va cada imagen (opcional, una por línea): archivo | cuándo</label>
 <textarea id="ownCueList" rows="3" placeholder="mastabas | mastabas&#10;tumba de djoser | primera pirámide conocida&#10;imhotep | 1:08"></textarea>
 <small>"Cuándo" puede ser lo que dice el narrador o un tiempo como 1:08. Si lo dejas vacío, cada imagen sale la primera vez que el narrador dice su nombre.</small>
 <small id="vignetteInfo"></small>
-<label>Estilo de viñeta</label><select id="vignetteStyle"><option value="asis" selected>Tal cual vienen tus imágenes (como los gráficos de Ana)</option><option value="cards">Como el video aprobado: cartas de pergamino (una sola = grande; varias en la misma frase = fila de hasta 4)</option><option value="stamp">Tarjeta sepia con sello rojo</option><option value="plain">Solo el dibujo</option></select>
+<label>Estilo de viñeta</label><select id="vignetteStyle"><option value="asis">Tal cual vienen tus imágenes (como los gráficos de Ana)</option><option value="cards" selected>Como el video aprobado: cartas de pergamino (una sola = grande; varias en la misma frase = fila de hasta 4)</option><option value="stamp">Tarjeta sepia con sello rojo</option><option value="plain">Solo el dibujo</option></select>
 <label><input type="checkbox" id="cardLabels" checked> Escribir el nombre debajo de cada carta (Lino, Cebollas…)</label>
 <label>Tamaño de la viñeta grande cuando es una sola imagen (% del ancho)</label><input id="bigVignette" type="number" min="30" max="90" value="58">
 <label><input type="checkbox" id="boatOpening"> Mostrar el barco navegando al comenzar (00:00)</label>
@@ -6907,7 +6907,33 @@ buildCues=function(preserve){
 };
 {const _ip=introPlacement;introPlacement=function(){if($('introMode').value==='start')return {at:0,row:null,automatic:false,start:true};return _ip.apply(this,arguments);};}
 {const _ui=updateIntroInfo;updateIntroInfo=function(){_ui.apply(this,arguments);if($('introMode').value==='start'&&rows.length){const d=introDuration();$('introInfo').textContent='La intro sale primero (0:00)'+(d?' y dura '+d.toFixed(1)+' s':'')+'. Después empieza el gameplay con la narración.';}};}
-settings.push('vignetteEach','vignetteGap');
+settings.push('vignetteEach','vignetteGap','vignetteOneByOne');
+{const _vg=vignetteGroups;
+vignetteGroups=function(){
+  if($('vignetteOneByOne')&&!$('vignetteOneByOne').checked)return _vg.apply(this,arguments);
+  if(vignetteGroups.cache&&vignetteGroups.key===cues&&vignetteGroups.tkey===(($('titleText')&&$('titleText').value)||'')+'|'+num('titleDur'))return vignetteGroups.cache;
+  const list=cues.filter(c=>!(c.opening&&!$('boatOpening').checked)).map(c=>({cue:c,a:cueTime(c),d:cueDuration(c)})).sort((p,q)=>p.a-q.a);
+  // el cartel de título del inicio no tapa ninguna imagen: las que caen ahí salen apenas termina
+  const tOn=$('titleText')&&$('titleText').value.trim();
+  const tEnd=tOn?titleCardTimes().b+.45:-1;
+  const MIN=1.1;
+  let last=-Infinity;
+  for(const it of list){
+    if(tOn&&it.a<tEnd)it.a=tEnd;
+    if(it.a<last+MIN)it.a=last+MIN;
+    last=it.a;
+  }
+  const groups=list.map((it,i)=>{
+    const next=list[i+1];
+    let b=it.a+Math.max(it.d,2.5);
+    if(next)b=Math.min(b,next.a-.02);
+    return {items:[it],a:it.a,b:Math.max(b,it.a+.8)};
+  });
+  vignetteGroups.cache=groups;vignetteGroups.key=cues;vignetteGroups.tkey=(($('titleText')&&$('titleText').value)||'')+'|'+num('titleDur');
+  return groups;
+};}
+$('vignetteOneByOne').addEventListener('change',()=>{vignetteGroups.cache=null;});
+
 
 /* Playtypus grande en el endcard */
 let endPic=null;
