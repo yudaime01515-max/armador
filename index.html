@@ -253,7 +253,7 @@ Rinco está incluido dentro del gameplay
 
 <div>
 <label>¿En qué momento va la intro? (en segundos: 30 = medio minuto, 120 = minuto 2, 300 = minuto 5)</label>
-<input id="introAt" type="number" min="0" step=".1" value="30">
+<input id="introAt" type="number" min="0" step=".1" value="0">
 </div>
 
 <div>
@@ -357,7 +357,7 @@ escalones=🔺</textarea>
 
 <label>Imágenes propias para viñetas (opcional, PNG o JPG). El nombre del archivo es la palabra: por ejemplo <b>oro.png</b> sale cuando el narrador dice «oro».</label>
 <input id="fV" type="file" accept="image/*" multiple>
-<label>Qué gráficos poner</label><select id="cueMode"><option value="own" selected>Solo mis imágenes (carpeta Materiales de Ana), cada una una sola vez</option><option value="all">Todos los dibujos automáticos (como antes)</option></select>
+<label>Qué gráficos poner</label><select id="cueMode"><option value="own" selected>Mis imágenes sincronizadas y rótulos informativos</option><option value="all">Todos los dibujos automáticos (como antes)</option></select>
 <label>Dónde va cada imagen (opcional, una por línea): archivo | cuándo</label>
 <textarea id="ownCueList" rows="3" placeholder="mastabas | mastabas&#10;tumba de djoser | primera pirámide conocida&#10;imhotep | 1:08"></textarea>
 <small>"Cuándo" puede ser lo que dice el narrador o un tiempo como 1:08. Si lo dejas vacío, cada imagen sale la primera vez que el narrador dice su nombre.</small>
@@ -3120,6 +3120,7 @@ function parseDrawings(){
 }
 
 function introPlacement(){
+  return {at:0,row:null,automatic:false};
   const total=duration();
   const desired=clamp(num('introAt'),0,total);
   if($('introMode').value==='manual')return {at:desired,row:null,automatic:false};
@@ -3135,7 +3136,7 @@ function introPlacement(){
 }
 
 function updateIntroInfo(){
-  if(!rows.length){$('introInfo').textContent='Primero se muestra el gameplay y empieza la historia. La intro se ubicará al terminar una intervención.';return;}
+  if(!rows.length){$('introInfo').textContent='La intro se reproduce primero, desde el segundo cero.';return;}
   const p=introPlacement();
   const at=p.at.toFixed(1)+' s ('+stamp(p.at)+')';
   const d=introDuration();
@@ -5861,7 +5862,7 @@ async function exportOffline(full){
 async function loadVignetteImages(){
   customImages.clear();
   for(const f of $('fV').files){
-    const key=norm(f.name.replace(/\.[^.]+$/,'').trim());
+    const key=norm(f.name.replace(/\.[^.]+$/,'').replace(/[_-]+/g,' ').trim());
     if(!key)continue;
     try{customImages.set(key,await createImageBitmap(f));}catch{}
   }
@@ -6452,7 +6453,7 @@ function labelCards(){
   for(const line of txt.split(/\n/)){
     const p=line.split('|').map(x=>x.trim());
     if(p.length<2||!p[1])continue;
-    const dur=clamp(Number(p[3])||5,1,30);
+    const dur=clamp(Number(p[3])||4,1,30);
     let at=null,word=null;
     if(/^\d+(:\d+(\.\d+)?)?(\.\d+)?$/.test(p[0])){
       // el tiempo escrito es el del video final (con la intro); lo paso al tiempo de la narración
@@ -6492,11 +6493,12 @@ function drawLabelCard(t){
     const x=40-(1-k)*30,y=40;
     c.fillStyle='rgba(22,19,17,.8)';
     c.beginPath();c.roundRect(x,y,w,h,12);c.fill();
-    c.fillStyle='#f5a623';c.fillRect(x,y+10,10,h-20);
+    const accent=/AKHET/i.test(L.title)?'#39a9ff':/PERET/i.test(L.title)?'#54d36a':'#f5a623';
+    c.fillStyle=accent;c.fillRect(x,y+10,10,h-20);
     c.textAlign='left';c.textBaseline='alphabetic';
     c.font='700 '+tf+'px Titulo, Impact, "Arial Narrow", sans-serif';
     c.fillStyle='#ffffff';c.fillText(L.title,x+44,y+30+tf*.8);
-    if(L.sub){c.font='800 '+sf+'px Poppins, system-ui, sans-serif';c.fillStyle='#f5a623';c.fillText(L.sub,x+44,y+h-34);}
+    if(L.sub){c.font='800 '+sf+'px Poppins, system-ui, sans-serif';c.fillStyle=accent;c.fillText(L.sub,x+44,y+h-34);}
     c.restore();
   }
 }
@@ -6809,12 +6811,13 @@ function buildCues(preserve){
       }
     }
     if(!found){missing.push(key);continue;}
-    const {r,j}=found;
-    out.push({id:'own-'+key,k:key,name:niceName(key),v:'🖼',word:r.words[j],row:r.i,f:wordFraction(r.row,r.words,j),type:key,d:3.5});
+    const hits=[found];
+    if(!when){let last=found;for(let n=0;n<100;n++){const after=last.r.row.a+(last.r.row.b-last.r.row.a)*wordFraction(last.r.row,last.r.words,last.j)+.05;const next=findPhrase(narr,key,after);if(!next)break;hits.push(next);last=next;}}
+    for(const {r,j} of hits)out.push({id:'own-'+key+'-'+r.i+'-'+j,k:key,name:niceName(key),v:'🖼',word:r.words[j],row:r.i,f:wordFraction(r.row,r.words,j),type:key,d:4});
   }
   cues=out.concat(manual);
   renderCues();
-  $('cueStatus').textContent=(customImages.size?cues.length+' gráficos de tus imágenes, cada uno una sola vez.':'Carga las imágenes de la carpeta Materiales de Ana arriba (el nombre del archivo es la palabra) y pulsa otra vez.')+(missing.length?' No encontré dónde va: '+missing.join(', ')+'. Escríbelo en la lista "archivo | cuándo".':'');
+  $('cueStatus').textContent=(customImages.size?cues.length+' apariciones sincronizadas de tus imágenes.':'Carga las imágenes de la carpeta Materiales de Ana arriba (el nombre del archivo es la palabra) y pulsa otra vez.')+(missing.length?' No encontré dónde va: '+missing.join(', ')+'. Escríbelo en la lista "archivo | cuándo".':'');
 }
 
 /* Viñetas: con "Tal cual" las imágenes de Ana salen como vienen, sin pergamino. */
@@ -6828,7 +6831,8 @@ function drawCardsVignettes(t){
   if(!shown.length)return;
   const n=grp.items.length;
   const out=ease((grp.b-t)/.3);
-  const gap=W*.025;
+  const relation=n===2&&/convierte|transforma|\ben\b/i.test(rows[grp.items[0].cue.row]?.text||'');
+  const gap=W*(relation?.085:.025);
   const maxW=n===1?W*clamp(num('bigVignette')||58,30,90)/100:(W*.9-gap*(n-1))/n;
   const maxH=n===1?H*.62:H*.5;
   const sizes=grp.items.map(it=>{const img=ownImage(it.cue);if(!img)return {w:0,h:0,img};let w=maxW,h=w*img.height/img.width;if(h>maxH){h=maxH;w=h*img.width/img.height;}return {w,h,img};});
@@ -6848,6 +6852,7 @@ function drawCardsVignettes(t){
       c.drawImage(s.img,-s.w/2,-s.h/2,s.w,s.h);
       c.restore();
     }
+    if(relation&&k===0&&t>=grp.items[1].a){c.save();c.globalAlpha*=out;c.fillStyle='#f5d38a';c.font='bold '+Math.round(W*.045)+'px sans-serif';c.textAlign='center';c.textBaseline='middle';c.fillText('→',x+s.w+gap/2,top+Math.min(s.h,sizes[1].h)/2);c.restore();}
     x+=s.w+gap;
   });
   c.restore();
