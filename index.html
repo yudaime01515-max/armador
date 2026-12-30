@@ -5869,7 +5869,10 @@ async function loadVignetteImages(){
     if(!key)continue;
     try{customImages.set(key,await createImageBitmap(f));}catch{}
   }
-  $('vignetteInfo').textContent=customImages.size?customImages.size+' imágenes cargadas: '+[...customImages.keys()].join(', ')+'. Pulsa Recalcular sugerencias.':'';
+  $('vignetteInfo').textContent=customImages.size?customImages.size+' imágenes cargadas: '+[...customImages.keys()].join(', '):'No se pudieron cargar imágenes.';
+  vignetteGroups.cache=null;
+  if(customImages.size&&rows.length){buildCues(true);}
+
 }
 
 /* Letras palabra por palabra */
