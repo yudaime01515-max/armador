@@ -6886,11 +6886,13 @@ function drawCardsVignettes(t){
   const relation=n===2&&(/imhotep/.test(names)&&/mastaba/.test(names)||/convierte|transforma|\ben\b/i.test(rows[grp.items[0].cue.row]?.text||''));
   const gap=W*(relation?.085:.025);
   const maxW=n===1?W*clamp(num('bigVignette')||58,30,90)/100:(W*.9-gap*(n-1))/n;
-  const maxH=grp.historyPair?H*.36:n===1?H*.62:H*.5;
+  const dateVisible=labelCards().some(L=>L.dateCard&&t>=L.at&&t<=L.b+.3);
+  const dateBottom=40+Math.min(W*.32,H*.43)+24;
+  const maxH=dateVisible?Math.min(H*.36,H-dateBottom-H*.10):grp.historyPair?H*.36:n===1?H*.62:H*.5;
   const sizes=grp.items.map(it=>{const img=ownImage(it.cue);if(!img)return {w:0,h:0,img};let w=maxW,h=w*img.height/img.width;if(h>maxH){h=maxH;w=h*img.width/img.height;}return {w,h,img};});
   const total=sizes.reduce((a,s)=>a+s.w,0)+gap*(n-1);
   let x=(W-total)/2;
-  const top=grp.historyPair?H*.28:n===1?60:H*.12;
+  const top=dateVisible?dateBottom:grp.historyPair?H*.28:n===1?60:H*.12;
   c.save();
   grp.items.forEach((it,k)=>{
     const s=sizes[k];
