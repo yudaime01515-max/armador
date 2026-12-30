@@ -436,7 +436,7 @@ Mostrar también los subtítulos del narrador
 <button id="fullExport">Exportar video completo MP4</button>
 <button id="sampleWithIntro" class="secondary">Exportar muestra con la intro</button>
 
-<progress id="progress" value="0" max="1"></progress>
+<input id="progress" type="range" min="0" max="1" step="0.0001" value="0" aria-label="Posición de vista previa" style="width:100%;accent-color:#e53935" disabled>
 
 <div id="status" class="status">Carga tus archivos para empezar.</div>
 <small id="captureInfo"></small>
@@ -2447,6 +2447,7 @@ let locked=false;
 let stopping=false;
 let raf=0;
 let clock=0;
+let previewOrigin=0, previewBuffers=null;
 let beginAt=0;
 let endAt=0;
 let capture=null;
@@ -4301,7 +4302,7 @@ function frame(){
       if(capture.frameTrack)capture.frameTrack.requestFrame();
     }
     if(now-lastProgressAt>=220||t>=endAt){
-      $('progress').value=clamp((t-beginAt)/Math.max(.01,endAt-beginAt),0,1);
+      $('progress').value=clamp((t-previewOrigin)/Math.max(.01,endAt-previewOrigin),0,1);
       setStatus((capture?'Grabando':'Vista previa')+' · '+stamp(t)+' / '+stamp(endAt)+(timeline(t).intro?' · REPRODUCIENDO INTRO':'') );
       if(capture&&t-beginAt>1){const rate=capture.frames/(t-beginAt);$('captureInfo').textContent='Captura en directo: '+rate.toFixed(1)+' fotogramas dibujados/s (objetivo: 30 fps).';}
       lastProgressAt=now;
@@ -4402,6 +4403,7 @@ async function start(record,full=false,override=0){
 
     draw(beginAt);
     const voiceBuffers=await prepareVoiceBuffers();
+    previewOrigin=beginAt;previewBuffers=voiceBuffers;
 
     if(record){
 
@@ -4477,7 +4479,7 @@ async function start(record,full=false,override=0){
     scheduleVoices(voiceBuffers);
 
     running=true;
-
+    $('progress').disabled=false;
     frame();
 
   }catch(e){
@@ -4650,6 +4652,7 @@ async function finish(manual){
   stopping=true;
 
   running=false;
+  $('progress').disabled=true;
 
   cancelAnimationFrame(raf);
   stopScheduledVoices();
@@ -7169,6 +7172,18 @@ $('analyse').onclick=analyse;
 $('still').onclick=still;
 
 $('preview').onclick=()=>start(false);
+$('progress').addEventListener('input',()=>{
+  if(!running||capture||exporting||!previewBuffers)return;
+  const target=Math.min(endAt-.05,previewOrigin+Number($('progress').value)*(endAt-previewOrigin));
+  stopScheduledVoices();
+  beginAt=Math.max(previewOrigin,target);
+  clock=ac.currentTime+.05;
+  lastState=null;lastGameSlot=null;nextDrawAt=null;lastProgressAt=-Infinity;
+  state(beginAt,true,true);
+  scheduleVoices(previewBuffers);
+  draw(beginAt);
+  setStatus('Vista previa · '+stamp(beginAt)+' / '+stamp(endAt));
+});
 
 $('stop').onclick=()=>{if(exporting){exportCancel=true;setStatus('Deteniendo la exportación…');return;}finish(true);};
 $('fV').onchange=loadVignetteImages;
