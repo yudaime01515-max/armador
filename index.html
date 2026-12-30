@@ -6478,10 +6478,10 @@ function labelCards(){
   }
   // Rótulos automáticos basados en el texto efectivamente narrado.
   const seenAuto=new Set();
-  const concepts=[['prehistoria','PREHISTORIA','EGIPTO ANTES DE 3100 a. C. (APROX.)'],['canaan','CANAÁN','MEDITERRÁNEO ORIENTAL'],['imhotep','IMHOTEP',''],['mastabas','MASTABAS',''],['akhet','AKHET','INUNDACIÓN'],['peret','PERET','SIEMBRA'],['shemu','SHEMU','COSECHA']];
+  const concepts=[['prehistoria','PREHISTORIA','EGIPTO ANTES DE 3100 a. C. (APROX.)'],['canaan','CANAÁN','MEDITERRÁNEO ORIENTAL'],['imhotep','IMHOTEP','ARQUITECTO DEL ANTIGUO EGIPTO'],['mastabas','MASTABAS','TUMBAS DEL ANTIGUO EGIPTO'],['akhet','AKHET','INUNDACIÓN'],['peret','PERET','SIEMBRA'],['shemu','SHEMU','COSECHA']];
   for(const r of rows){
     if(r.who==='P')continue;
-    const raw=String(r.text||''), normalized=norm(raw);
+    const raw=String(r.text||''), normalized=norm(raw).toLowerCase();
     const candidates=[];
     for(const [word,title,sub] of concepts){
       const m=new RegExp('\\b'+word+'\\b','i').exec(normalized);
@@ -6503,7 +6503,8 @@ function labelCards(){
 }
 function labelWords(){return new Set(labelCards().filter(x=>x.word).map(x=>x.word.split(' ')[0]));}
 function drawLabelCard(t){
-  for(const L of labelCards()){
+  const visible=labelCards().filter(L=>t>=L.at&&t<=L.b+.3).sort((a,b)=>b.at-a.at);
+  for(const L of visible.slice(0,1)){
     if(t<L.at||t>L.b+.3)continue;
     const k=Math.min(ease((t-L.at)/.35),ease((L.b+.3-t)/.3));
     if(k<=0)continue;
@@ -6522,8 +6523,8 @@ function drawLabelCard(t){
     c.fillStyle=accent;c.fillRect(x,y+10,10,h-20);
     c.textAlign='left';c.textBaseline='alphabetic';
     c.font='700 '+tf+'px Titulo, Impact, "Arial Narrow", sans-serif';
-    c.fillStyle='#ffffff';c.fillText(L.title,x+44,y+30+tf*.8);
-    if(L.sub){c.font='800 '+sf+'px Poppins, system-ui, sans-serif';c.fillStyle=accent;c.fillText(L.sub,x+44,y+h-34);}
+    c.fillStyle='#ffffff';c.fillText(L.title,x+44,y+30+tf*.8,w-70);
+    if(L.sub){c.font='800 '+sf+'px Poppins, system-ui, sans-serif';c.fillStyle=accent;c.fillText(L.sub,x+44,y+h-34,w-70);}
     c.restore();
   }
 }
