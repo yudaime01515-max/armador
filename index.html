@@ -6500,13 +6500,14 @@ function labelCards(){
     }
     for(const m of normalized.matchAll(/\b(\d{1,4}(?:[ .]\d{3})?|(?:dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)?\s*mil(?:\s+(?:cien|ciento|doscientos|trescientos|cuatrocientos|quinientos|seiscientos|setecientos|ochocientos|novecientos))?(?:\s+(?:diez|veinte|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa))?(?:\s+y\s+(?:uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve))?)\s*(?:anos\s+)?(?:antes de (?:cristo|nuestra era|la era comun)|a\.?\s*c\.?|a\.?\s*n\.?\s*e\.?)/gi)){
       const value=m[1].trim();
-      candidates.push({index:m.index,title:(value==='dos mil seiscientos cincuenta'?'2650':value.toUpperCase())+' a. n. e.',sub:'',word:null});
+      const number=value==='dos mil seiscientos cincuenta'?'2650':value==='cinco mil'?'5000':value;
+      candidates.push({index:m.index,title:'AÑO '+number.toUpperCase(),sub:'ANTES DE NUESTRA ERA',word:null,dateCard:true});
     }
     candidates.sort((a,b)=>a.index-b.index);
     for(const x of candidates){
       const at=r.a+(r.b-r.a)*x.index/Math.max(1,normalized.length);
       if(seenAuto.has(x.title)||out.some(l=>l.title===x.title))continue;
-      seenAuto.add(x.title);out.push({at,b:at+5,title:x.title,sub:x.sub,word:null});
+      seenAuto.add(x.title);out.push({at,b:at+5,title:x.title,sub:x.sub,word:null,dateCard:x.dateCard});
     }
   }
   labelCards.cache=out;labelCards.key=txt+'|'+((typeof config!=='undefined'&&config)?config.at+'/'+config.intro:'');labelCards.rows=rows;
@@ -6521,6 +6522,16 @@ function drawLabelCard(t){
     if(k<=0)continue;
     c.save();
     c.globalAlpha*=k;
+    if(L.dateCard){
+      const side=Math.min(W*.32,H*.43),x=40,y=40;
+      c.fillStyle='rgba(22,19,17,.94)';c.beginPath();c.roundRect(x,y,side,side,18);c.fill();
+      c.strokeStyle='#f5a623';c.lineWidth=4;c.stroke();
+      c.fillStyle='#f5a623';c.fillRect(x+side*.12,y+side*.13,side*.76,5);
+      c.textAlign='center';c.textBaseline='middle';
+      const lines=[L.title,'ANTES DE','NUESTRA ERA'];
+      lines.forEach((line,i)=>{let fs=side*(i===0?.19:.105);c.font='800 '+fs+'px Poppins, system-ui, sans-serif';while(c.measureText(line).width>side*.86&&fs>12){fs--;c.font='800 '+fs+'px Poppins, system-ui, sans-serif';}c.fillStyle=i===0?'#f5d38a':'#ffffff';c.fillText(line,x+side/2,y+side*[.36,.62,.77][i]);});
+      c.restore();continue;
+    }
     const tf=104,sf=42;
     c.font='700 '+tf+'px Titulo, Impact, "Arial Narrow", sans-serif';
     const tw=c.measureText(L.title).width;
