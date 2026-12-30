@@ -6863,8 +6863,13 @@ function buildCues(preserve){
     }
     if(!found){missing.push(key);continue;}
     const hits=[found];
+    if(!when && /piramid/.test(key)){
+      for(const phrase of ['primera piramide','piramide','piramides']){
+        let after=0;for(let n=0;n<100;n++){const h=findPhrase(narr,phrase,after);if(!h)break;const tm=h.r.row.a+(h.r.row.b-h.r.row.a)*wordFraction(h.r.row,h.r.words,h.j);if(!hits.some(v=>v.r.i===h.r.i&&v.j===h.j))hits.push(h);after=tm+.05;}
+      }
+    }
     if(!when){let last=found;for(let n=0;n<100;n++){const after=last.r.row.a+(last.r.row.b-last.r.row.a)*wordFraction(last.r.row,last.r.words,last.j)+.05;const next=findPhrase(narr,key,after);if(!next)break;hits.push(next);last=next;}}
-    for(const {r,j} of hits)out.push({id:'own-'+key+'-'+r.i+'-'+j,k:key,name:niceName(key),v:'🖼',word:r.words[j],row:r.i,f:wordFraction(r.row,r.words,j),type:key,d:4});
+    for(const {r,j} of hits.filter((h,i,a)=>a.findIndex(v=>v.r.i===h.r.i&&v.j===h.j)===i))out.push({id:'own-'+key+'-'+r.i+'-'+j,k:key,name:niceName(key),v:'🖼',word:r.words[j],row:r.i,f:wordFraction(r.row,r.words,j),type:key,d:4});
   }
   cues=out.concat(manual);
   renderCues();
@@ -6891,8 +6896,8 @@ function drawCardsVignettes(t){
   const maxH=dateVisible?Math.min(H*.36,H-dateBottom-H*.10):grp.historyPair?H*.36:n===1?H*.62:H*.5;
   const sizes=grp.items.map(it=>{const img=ownImage(it.cue);if(!img)return {w:0,h:0,img};let w=maxW,h=w*img.height/img.width;if(h>maxH){h=maxH;w=h*img.width/img.height;}return {w,h,img};});
   const total=sizes.reduce((a,s)=>a+s.w,0)+gap*(n-1);
-  let x=(W-total)/2;
-  const top=dateVisible?dateBottom:grp.historyPair?H*.28:n===1?60:H*.12;
+  let x=W*.025;
+  const top=dateVisible?dateBottom:H*.025;
   c.save();
   grp.items.forEach((it,k)=>{
     const s=sizes[k];
