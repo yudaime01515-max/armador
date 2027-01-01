@@ -238,6 +238,16 @@ Rinco está incluido dentro del gameplay
 <tbody id="rows"></tbody>
 </table>
 </div>
+<div id="ivBox" style="border:2px solid #b5d40f;border-radius:10px;padding:12px;margin:12px 0">
+<h3>🦆 Meter una intervención de Playtypus</h3>
+<p>Primero pulsa «Leer y acomodar todo». Luego elige el audio, escribe lo que dice y dónde entra. El narrador hace la pausa solo y todo lo demás se corre.</p>
+<label>1. Audio de la intervención</label><input id="ivFile" type="file" accept="audio/*">
+<label>2. Lo que dice (sale en el globo)</label><input id="ivText" placeholder="Ej.: ¿Y nadie le preguntó al burro?">
+<label>3. ¿Dónde entra? Después de que el narrador diga… (o un tiempo como 1:08)</label><input id="ivWhere" placeholder="Ej.: las aguas del Nilo   ·   o   1:08">
+<button id="ivAdd">Meter intervención</button> <button id="ivUndo" class="secondary">Deshacer la última</button>
+<div id="ivInfo" class="status">Todavía no metiste ninguna.</div>
+</div>
+
 
 <div class="grid">
 
@@ -258,7 +268,7 @@ Rinco está incluido dentro del gameplay
 
 <div>
 <label>¿En qué momento va la intro? (en segundos: 30 = medio minuto, 120 = minuto 2, 300 = minuto 5)</label>
-<input id="introAt" type="number" min="0" step=".1" value="30">
+<input id="introAt" type="number" min="0" step=".1" value="22">
 </div>
 
 <div>
@@ -313,7 +323,7 @@ Rinco está incluido dentro del gameplay
 </div>
 
 <label>Entrada de la introducción</label>
-<select id="introMode"><option value="start" selected="">Al inicio del video: primero la intro, después el gameplay (recomendado)</option><option value="auto">Después del primer bloque de narración (automático, al terminar una frase)</option><option value="manual">En el minuto exacto que indique</option></select>
+<select id="introMode"><option value="start" selected="">Al inicio del video: primero la intro, después el gameplay (recomendado)</option><option value="auto">Después del primer bloque de narración (automático, al terminar una frase)</option><option value="manual">En el segundo que yo indique (se acomoda solo a la pausa más cercana)</option></select>
 <small id="introInfo">Primero se muestra el gameplay y empieza la historia. La intro no irá al inicio.</small>
 <button id="previewIntro" class="secondary">▶ Probar la entrada y salida de la intro</button>
 <label>Correcciones del gameplay</label>
@@ -423,7 +433,7 @@ Mostrar también los subtítulos del narrador
 <input id="sample" type="number" min="1" value="30">
 </div>
 <div><label>Calidad de salida MP4 (1080p)</label><select id="quality"><option value="8">8 Mbps · liviano</option><option value="12" selected="">12 Mbps · alta calidad (recomendado)</option><option value="16">16 Mbps · muy alta</option><option value="24">24 Mbps · máxima</option></select></div>
-<div><label><input type="checkbox" id="editable" checked> Guardar también el editable para Ana (capa transparente con letras, globos, viñetas y ornitorrinco + XML de Premiere + subtítulos SRT)</label><small>Tarda más, porque guarda cada cuadro también como imagen con transparencia.</small></div>
+<div><label><input type="checkbox" id="editable"> Guardar también el editable para Ana. OJO: ocupa muchos gigas en el disco; primero saca el MP4 solo (capa transparente con letras, globos, viñetas y ornitorrinco + XML de Premiere + subtítulos SRT)</label><small>Tarda más, porque guarda cada cuadro también como imagen con transparencia.</small></div>
 <div><label>Cuadros por segundo (fijos)</label><select id="fps"><option value="30" selected>30 fps (recomendado)</option><option value="60">60 fps (si el gameplay es de 60; tarda el doble)</option></select></div>
 <div><label>Encuadre del gameplay</label><select id="fit"><option value="contain">Conservar imagen completa (puede dejar bordes negros)</option><option value="cover" selected="">Llenar pantalla (como el video aprobado)</option></select></div>
 <small id="sourceInfo"></small>
@@ -5638,7 +5648,7 @@ async function renderAudio(begin,end,sources){
 
 async function pickVideoConfig(w,h,fps,bitrate){
   const level=fps>30?'2a':'28';
-  const list=[['avc1.6400'+level,'avc'],['avc1.4d00'+level,'avc'],['avc1.4200'+level,'avc'],['vp09.00.41.08','vp9'],['av01.0.09M.08','av1']];
+  const list=[['avc1.6400'+level,'avc'],['avc1.4d00'+level,'avc'],['avc1.4200'+level,'avc']];
   for(const [codec,mux] of list){
     for(const hw of ['prefer-hardware','no-preference','prefer-software']){
       const cfg={codec,width:w,height:h,bitrate,framerate:fps,bitrateMode:'variable',latencyMode:'quality',hardwareAcceleration:hw};
@@ -5649,7 +5659,7 @@ async function pickVideoConfig(w,h,fps,bitrate){
   return null;
 }
 async function pickAudioConfig(){
-  for(const [codec,mux] of [['mp4a.40.2','aac'],['opus','opus']]){
+  for(const [codec,mux] of [['mp4a.40.2','aac']]){
     const cfg={codec,sampleRate:48000,numberOfChannels:2,bitrate:192000};
     try{const s=await AudioEncoder.isConfigSupported(cfg);if(s.supported)return {cfg,mux};}catch{}
   }
@@ -5660,7 +5670,7 @@ async function exportOffline(full){
   if(locked||running)return;
   locked=true;exporting=true;exportCancel=false;
   lockUI(true);
-  let writable=null,sources={},enc=null,aenc=null,use={},folder=null,mov=null;
+  let writable=null,sources={},enc=null,aenc=null,use={},folder=null,mov=null,outHandle=null,finished=false,savedOk=true;
   try{
     if(!window.VideoEncoder||!window.VideoFrame)throw Error('Este navegador no sirve para exportar. Abre el armador con Google Chrome o Microsoft Edge actualizado.');
     const fps=Number($('fps').value)||30;
@@ -5671,11 +5681,11 @@ async function exportOffline(full){
       if(!window.showDirectoryPicker)throw Error('Para guardar el editable usa Google Chrome o Microsoft Edge en la computadora.');
       try{folder=await showDirectoryPicker({id:'armador-salida',mode:'readwrite'});}
       catch(e){throw Error(e.name==='AbortError'?'Exportación cancelada.':'No se pudo abrir la carpeta. Vuelve a pulsar el botón de exportar.');}
-      writable=await (await folder.getFileHandle(baseName+'.mp4',{create:true})).createWritable();
+      outHandle=await folder.getFileHandle(baseName+'.mp4',{create:true});writable=await outHandle.createWritable();
     }else if(window.showSaveFilePicker){
       try{
         const handle=await showSaveFilePicker({suggestedName:baseName+'.mp4',types:[{description:'Video MP4',accept:{'video/mp4':['.mp4']}}]});
-        writable=await handle.createWritable();
+        outHandle=handle;writable=await handle.createWritable();
       }catch(e){
         if(e.name==='AbortError')throw Error('Exportación cancelada.');
         if(full)throw Error('No se pudo abrir la ventana para guardar. Vuelve a pulsar el botón de exportar.');
@@ -5713,8 +5723,9 @@ async function exportOffline(full){
     // 4) Codificadores y archivo MP4
     const bitrate=clamp(num('quality')||12,6,40)*1e6;
     const vsel=await pickVideoConfig(W,H,fps,bitrate);
-    if(!vsel)throw Error('Este navegador no tiene codificador de video. Actualiza Chrome o Edge.');
+    if(!vsel)throw Error('Este navegador no puede hacer video H.264 (el que abre en todos lados). Usa Google Chrome o Microsoft Edge actualizado.');
     const asel=await pickAudioConfig();
+    if(!asel)throw Error('Este navegador no puede guardar el sonido en AAC y el MP4 no abriría bien. Usa Google Chrome o Microsoft Edge actualizado en Windows.');
     const target=writable?new Mp4Muxer.FileSystemWritableFileStreamTarget(writable,{chunkSize:16*1024*1024}):new Mp4Muxer.ArrayBufferTarget();
     const muxer=new Mp4Muxer.Muxer({
       target,
@@ -5791,6 +5802,8 @@ async function exportOffline(full){
     await enc.flush();
     muxer.finalize();
     if(writable){await writable.close();writable=null;}
+    finished=true;
+    if(outHandle){const why=await checkSaved(outHandle,end-begin);if(why){savedOk=false;throw Error(why);}}
     if(mov){
       while(pngJobs.length)await mov.add(await pngJobs.shift());
       await mov.finish();mov=null;
@@ -5803,8 +5816,9 @@ async function exportOffline(full){
     const secs=(performance.now()-startClock)/1000;
     setStatus('MP4 listo ('+(vsel.mux==='avc'?'H.264':vsel.mux.toUpperCase())+(asel?' + '+(asel.mux==='aac'?'AAC':'Opus'):'')+', '+fps+' fps constantes, 1920 × 1080). Tardó '+stamp(secs)+'.'+(notes.length?'\n'+notes.join('\n'):''));
   }catch(e){
-    setStatus(e.message||String(e));
+    setStatus(exportError(e));
     if(writable){try{await writable.abort();}catch{}}
+    if(outHandle&&!finished&&outHandle.remove){try{if((await outHandle.getFile()).size===0)await outHandle.remove();}catch{}}
     if(mov){try{await mov.w.abort();}catch{}}
   }finally{
     overlayOnly=false;
@@ -7242,6 +7256,223 @@ $('xml').onclick=async()=>{
 };
 
 $('srt').onclick=exportSRT;
+
+/* ===== Arreglos ene 2027: intervenciones, intro en pausa y MP4 que siempre abre ===== */
+/* Reconoce al ornitorrinco aunque el guion venga con negritas, guiones, corchetes u otro nombre. */
+parseScript=function(text){
+  const out=[];
+  const tag=/(?:[*_#>\-–—•\s"“]*)[\[(]?\s*[*_]*(PLAYTYPUS|PLATYPUS|PLATIPUS|RINCO|ORNITORRINCO|PIPUS|NARRADORA?|KATHY)\b\s*[*_]*\s*(?:\([^)]*\))?\s*[\])]?\s*[*_]*\s*([:：\-–—]?)\s*[*_]*\s*/i;
+  let pending=null;
+  for(let raw of String(text).split(/\r?\n/)){
+    raw=raw.trim();
+    raw=raw.replace(/^[-–—•>]\s+/,'');
+    if(!raw)continue;
+    if(/^["“]?Se busca\s*:/i.test(raw)||/^Duraci[oó]n aproximada:/i.test(raw))continue;
+    // "Narra algo. PLAYTYPUS: hola" en la misma línea se separa en dos
+    const parts=raw.split(/(?<=\S)\s+(?=[\[(*_]*(?:PLAYTYPUS|ORNITORRINCO|RINCO|NARRADORA?)[*_\])]*\s*[:：])/i);
+    for(let line of parts){
+      let who=null;
+      const m=line.match(tag);
+      if(m&&m.index===0){
+        const bare=!line.slice(m[0].length).trim();
+        const isP=!/^(NARRADORA?|KATHY)$/i.test(m[1]);
+        const upper=m[1]===m[1].toUpperCase();
+        // "Kathy dijo…" o "El narrador…" dentro de la narración no es etiqueta; con dos puntos o corchetes, sí
+        if(m[2]||bare||/^[\s*_\-•>]*[\[(]/.test(line)||upper||(isP&&/^(PLAYTYPUS|RINCO)$/i.test(m[1]))){
+          who=isP?'P':'N';line=line.slice(m[0].length);
+          if(bare){pending=who;continue;}
+        }
+      }
+      line=line.replace(/\[[^\]]*\]/g,'').replace(/\*\*|__/g,'').trim();
+      if(!line)continue;
+      out.push({who:who||pending||'N',text:line});
+      pending=null;
+    }
+  }
+  return out;
+};
+/* Guarda las pausas reales de cada voz para poder cortar justo ahí. */
+const voicePauses={};
+const _silencesIv=silences;
+silences=async function(file,key){const x=await _silencesIv(file,key);if(key)voicePauses[key]=x.spans||[];return x;};
+/* Si al mover tiempos dos diálogos chocan, se corre el de atrás en vez de bloquear la exportación. */
+function fixOverlaps(){
+  let moved=0,last=-Infinity;
+  rows.sort((a,b)=>a.a-b.a);
+  for(const r of rows){
+    if(!Number.isFinite(r.a)||!Number.isFinite(r.b))continue;
+    if(r.a<last-.001){const d=last-r.a;r.a+=d;r.b+=d;moved++;}
+    last=r.b;
+  }
+  if(moved){wordClock.clear();renderRows();buildCues(true);}
+  return moved;
+}
+const _validateIv=validate;
+validate=function(){fixOverlaps();return _validateIv.apply(this,arguments);};
+/* La intro en un segundo elegido nunca corta una palabra: busca la pausa más cercana. */
+const _introPlacementIv=introPlacement;
+introPlacement=function(){
+  const p=_introPlacementIv();
+  if($('introMode').value!=='manual'||!rows.length)return p;
+  const cand=[];
+  for(const r of rows){
+    cand.push({at:r.b,row:r});
+    for(const s of voicePauses[r.who]||[])if(s.len>=.2&&s.mid>r.src+.15&&s.mid<r.src+(r.b-r.a)-.15)cand.push({at:r.a+s.mid-r.src,row:r});
+  }
+  cand.sort((a,b)=>Math.abs(a.at-p.at)-Math.abs(b.at-p.at));
+  const best=cand[0];
+  if(p.at>.05&&best&&Math.abs(best.at-p.at)<=4)return {at:best.at,row:null,automatic:false};
+  return p;
+};
+/* Une en un solo audio, y en orden, todas las frases del ornitorrinco. */
+async function rebuildPlaytypus(list){
+  const gap=.6,rate=48000;
+  const total=list.reduce((s,x)=>s+x.len+gap,0);
+  const oc=new OfflineAudioContext(2,Math.max(1,Math.ceil(total*rate)),rate);
+  let pos=0;
+  for(const x of list){
+    const n=oc.createBufferSource();n.buffer=x.buffer;n.connect(oc.destination);
+    n.start(pos,x.src,x.len);x.newSrc=pos;pos+=x.len+gap;
+  }
+  const b=await oc.startRendering();
+  const L=b.getChannelData(0),R=b.getChannelData(1),n=b.length,d=new DataView(new ArrayBuffer(44+n*4));
+  const w=(o,t)=>{for(let i=0;i<t.length;i++)d.setUint8(o+i,t.charCodeAt(i));};
+  w(0,'RIFF');d.setUint32(4,36+n*4,true);w(8,'WAVEfmt ');d.setUint32(16,16,true);d.setUint16(20,1,true);d.setUint16(22,2,true);
+  d.setUint32(24,rate,true);d.setUint32(28,rate*4,true);d.setUint16(32,4,true);d.setUint16(34,16,true);w(36,'data');d.setUint32(40,n*4,true);
+  for(let i=0;i<n;i++){d.setInt16(44+i*4,Math.max(-1,Math.min(1,L[i]))*32767,true);d.setInt16(46+i*4,Math.max(-1,Math.min(1,R[i]))*32767,true);}
+  return new File([d.buffer],'playtypus-unido.wav',{type:'audio/wav'});
+}
+function scriptFromRows(){return rows.map(r=>(r.who==='P'?'PLAYTYPUS: ':'NARRADOR: ')+r.text).join('\n');}
+/* Busca dónde cortar al narrador: por lo que dice o por tiempo. */
+function interventionPoint(where){
+  const tokensOf=r=>r.text.trim().split(/\s+/).filter(Boolean);
+  const clean=w=>norm(w).replace(/[^a-z0-9]/g,'');
+  const cutAt=(r,ti)=>{
+    const tk=tokensOf(r);
+    if(ti>=tk.length)return {row:r,cut:null};
+    const st=rowWordStarts(r)[ti]-r.a;
+    const near=(voicePauses.N||[]).map(s=>({x:s.mid-r.src,len:s.len})).filter(s=>s.x>.1&&s.x<r.b-r.a-.1&&Math.abs(s.x-st)<1).sort((a,b)=>Math.abs(a.x-st)-Math.abs(b.x-st))[0];
+    return {row:r,cut:near?near.x:st,ti};
+  };
+  if(/^\d+(:\d+){0,2}([.,]\d+)?$/.test(where)){
+    const t=where.replace(',','.').split(':').reduce((x,y)=>x*60+Number(y),0);
+    if(t>duration()+.5)throw Error('Ese tiempo pasa el final del video ('+stamp(duration())+').');
+    const ends=[];
+    for(const r of rows){
+      ends.push({at:r.b,row:r,cut:null});
+      if(r.who!=='N')continue;
+      const tk=tokensOf(r),st=rowWordStarts(r);
+      for(let k=1;k<tk.length;k++)if(/[.!?…,;:]["”»)\]]*$/.test(tk[k-1]))ends.push({at:st[k]+(/[.!?…]["”»)\]]*$/.test(tk[k-1])?0:.0),row:r,ti:k,soft:!/[.!?…]["”»)\]]*$/.test(tk[k-1])});
+    }
+    ends.sort((a,b)=>Math.abs(a.at-t)+(a.soft?1.5:0)-Math.abs(b.at-t)-(b.soft?1.5:0));
+    const e=ends[0];
+    return e.cut===null?{row:e.row,cut:null}:cutAt(e.row,e.ti);
+  }
+  const want=where.split(/\s+/).map(clean).filter(Boolean);
+  if(!want.length)throw Error('Escribe dónde entra: unas palabras del narrador o un tiempo como 1:08.');
+  for(const r of rows){
+    if(r.who!=='N')continue;
+    const tk=tokensOf(r).map(clean);
+    for(let q=0;q+want.length<=tk.length;q++)if(want.every((w,z)=>tk[q+z]===w))return cutAt(r,q+want.length);
+  }
+  throw Error('No encontré «'+where+'» en lo que dice el narrador. Cópialo igual que en el guion.');
+}
+let ivUndoState=null;
+async function addIntervention(file,text,where){
+  if($('mode').value!=='tracks')throw Error('Cambia el modo de audio a «Narrador y Playtypus en pistas separadas».');
+  if(!rows.length)throw Error('Primero pulsa «Leer y acomodar todo».');
+  if(!file)throw Error('Elige el audio de la intervención.');
+  text=text.trim();if(!text)throw Error('Escribe lo que dice, para el globo.');
+  await audioReady();await loadFiles();
+  if(!voicePauses.N)await silences(loaded.n,'N');
+  let buf;try{buf=await ac.decodeAudioData(await file.arrayBuffer());}catch{throw Error('Ese audio no se pudo abrir. Usa MP3 o WAV.');}
+  const pt=interventionPoint(where.trim());
+  // quita el silencio del principio y del final
+  const data=buf.getChannelData(0);let peak=0;for(const v of data)peak=Math.max(peak,Math.abs(v));
+  let i0=0,i1=data.length-1;const th=peak*.03;
+  while(i0<i1&&Math.abs(data[i0])<th)i0++;while(i1>i0&&Math.abs(data[i1])<th)i1--;
+  const src=Math.max(0,i0/buf.sampleRate-.05),len=Math.min(buf.duration,i1/buf.sampleRate+.1)-src;
+  if(!(peak>.001)||len<.1)throw Error('Ese audio está vacío o casi no suena.');
+  const before={rows:rows.map(r=>({...r})),cues:cues.map(x=>({...x})),merged:mergedP,script:$('script').value};
+  const old=rows.filter(r=>r.who==='P').length?await decodeVoice(loaded.p||loaded.r,loaded.p?'P':null):null;
+  const gap=clamp(num('gapSpk'),0,3);
+  const r=pt.row,cutT=pt.cut===null?r.b:r.a+pt.cut;
+  const shift=gap+len+gap;
+  const fresh={who:'P',text,a:cutT+gap,b:cutT+gap+len,src,len,_new:true};
+  const next=[];
+  for(const x of rows){
+    if(x===r){
+      if(pt.cut===null)next.push(x,fresh);
+      else{
+        const tk=x.text.trim().split(/\s+/);
+        next.push({...x,text:tk.slice(0,pt.ti).join(' '),b:cutT,len:pt.cut},fresh,
+          {...x,text:tk.slice(pt.ti).join(' '),a:cutT+shift,b:x.b+shift,src:x.src+pt.cut,len:x.b-cutT});
+      }
+    }else if(x.a>=cutT-.001)next.push({...x,a:x.a+shift,b:x.b+shift});
+    else next.push(x);
+  }
+  const ps=next.filter(x=>x.who==='P').map(x=>({row:x,buffer:x._new?buf:old,src:x.src,len:x.b-x.a}));
+  const wav=await rebuildPlaytypus(ps);
+  ivUndoState=before;
+  for(const x of ps){x.row.src=x.newSrc;delete x.row._new;}
+  for(const q of cues)if(q.manual&&!q.opening&&!q.word&&Number.isFinite(q.a)&&q.a>=cutT)q.a+=shift;
+  mergedP=wav;rows=next;wordClock.clear();
+  await loadFiles();await silences(loaded.p,'P');
+  $('script').value=scriptFromRows();
+  renderRows();updateIntroInfo();buildCues(true);
+  return fresh;
+}
+$('ivAdd').onclick=async()=>{
+  if(running||locked)return;
+  locked=true;$('ivAdd').disabled=true;$('ivInfo').textContent='Metiendo la intervención…';
+  let ok=null;
+  try{ok=await addIntervention($('ivFile').files[0],$('ivText').value,$('ivWhere').value);
+    $('ivInfo').textContent='✔ Listo: entra en '+stamp(ok.a)+' y dura '+(ok.b-ok.a).toFixed(1)+' s. Dale a ▶ en su fila para escucharla.';
+    $('from').value=String(Math.max(0,timelineFinal(ok.a)-2));$('ivFile').value='';$('ivText').value='';$('ivWhere').value='';
+  }catch(e){$('ivInfo').textContent='✖ '+e.message;}
+  finally{locked=false;$('ivAdd').disabled=false;}
+};
+$('ivUndo').onclick=async()=>{
+  if(running||locked)return;
+  if(!ivUndoState){$('ivInfo').textContent='No hay nada que deshacer.';return;}
+  const b=ivUndoState;ivUndoState=null;
+  rows=b.rows;cues=b.cues;mergedP=b.merged;$('script').value=b.script;wordClock.clear();
+  await loadFiles();await silences(loaded.p,'P');renderRows();updateIntroInfo();renderCues();
+  $('ivInfo').textContent='Se quitó la última intervención.';
+};
+$('fP').addEventListener('change',()=>{ivUndoState=null;});
+/* El proyecto guardado necesita el audio unido del ornitorrinco. */
+const _saveIv=save;
+save=function(){_saveIv();if(mergedP){download(mergedP,'playtypus-unido.wav');$('editStatus').textContent='Proyecto guardado. También bajó playtypus-unido.wav: al reabrir, úsalo como audio de Playtypus.';}};
+/* Revisa que el MP4 guardado de verdad abra. */
+async function checkSaved(handle,secs){
+  let f;try{f=await handle.getFile();}catch{return '';}
+  if(!f.size)return 'El archivo quedó vacío: casi siempre es falta de espacio en el disco. Libera espacio y vuelve a exportar.';
+  const u=URL.createObjectURL(f),v=document.createElement('video');v.muted=true;v.preload='auto';
+  const res=await new Promise(done=>{
+    const t=setTimeout(()=>done(''),20000);
+    v.onerror=()=>{clearTimeout(t);done('El MP4 se guardó pero no abre. Revisa el espacio del disco y vuelve a exportar.');};
+    v.onloadeddata=()=>{clearTimeout(t);done(Math.abs(v.duration-secs)>1.5?'El MP4 quedó cortado ('+stamp(v.duration)+' de '+stamp(secs)+'). Libera espacio y vuelve a exportar.':'');};
+    v.src=u;
+  });
+  v.removeAttribute('src');URL.revokeObjectURL(u);
+  return res;
+}
+function exportError(e){
+  const m=String(e&&e.message||e);
+  if((e&&e.name==='QuotaExceededError')||/quota|space|disk|espacio/i.test(m)&&!/Libera/.test(m))return 'No hay espacio en el disco: el video NO se guardó. Libera espacio (o guarda en otra unidad), quita la casilla del editable y vuelve a exportar.';
+  return m;
+}
+function showSize(){
+  let el=$('sizeInfo');
+  if(!el){el=document.createElement('small');el.id='sizeInfo';$('quality').after(el);}
+  const secs=rows.length?duration()+introDuration():390;
+  const mb=secs*((num('quality')||12)+.2)/8;
+  el.textContent='El MP4 pesará hasta '+(mb/1000).toFixed(1)+' GB'+(rows.length?'':' (si dura 6 min y medio)')+'. '+($('editable').checked?'Con el editable suma varios GB más: ten al menos 15 GB libres.':'Ten libre el doble.');
+}
+for(const id of ['quality','editable'])$(id).addEventListener('change',showSize);
+const _uiiIv=updateIntroInfo;updateIntroInfo=function(){_uiiIv();showSize();};
+showSize();
 
 c.fillStyle='#100d1d';
 
