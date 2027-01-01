@@ -137,7 +137,7 @@ El gameplay ya contiene todas las voces
 <label>Guion de la clienta</label>
 <textarea id="script" placeholder="Carga el TXT o pega aquí los diálogos originales."></textarea>
 
-<button id="analyse">Leer y acomodar todo</button>
+<button id="analyse">Leer y acomodar todo</button> <button id="syncWords" class="secondary">🎧 Escuchar y sincronizar palabra por palabra</button><div id="syncInfo" class="status">Después de «Leer y acomodar todo», pulsa este botón: escucha el audio real y pone subtítulos, globos e imágenes en el momento exacto. Tarda unos minutos.</div>
 
 <div id="loadStatus" class="status"></div>
 </section>
@@ -373,7 +373,7 @@ fortaleza=🏰
 escalones=🔺</textarea>
 
 <label>Imágenes propias para viñetas (opcional, PNG o JPG). El nombre del archivo es la palabra: por ejemplo <b>oro.png</b> sale cuando el narrador dice «oro».</label>
-<input id="fV" type="file" accept="image/*" multiple><label><input type="checkbox" id="vignetteOneByOne" checked> Una imagen GRANDE a la vez, como en el video 1 (cada vez que dice un nombre, sale su cuadro grande)</label><label><input type="checkbox" id="vignetteEach" checked> Sacar la imagen cada vez que el narrador dice su nombre</label><label>Separación mínima entre dos veces la misma imagen (segundos)</label><input id="vignetteGap" type="number" min="0" max="120" step="1" value="8">
+<input id="fV" type="file" accept="image/*" multiple><label><input type="checkbox" id="vignetteOneByOne" checked> Una imagen GRANDE a la vez, como en el video 1 (cada vez que dice un nombre, sale su cuadro grande)</label><label><input type="checkbox" id="vignetteEach"> Sacar la imagen cada vez que el narrador dice su nombre</label><label>Separación mínima entre dos veces la misma imagen (segundos)</label><input id="vignetteGap" type="number" min="0" max="120" step="1" value="8">
 <label>Qué gráficos poner</label><select id="cueMode"><option value="own" selected>Solo mis imágenes (carpeta Materiales de Ana), cada una una sola vez</option><option value="all">Todos los dibujos automáticos (como antes)</option></select>
 <label>Dónde va cada imagen (opcional, una por línea): archivo | cuándo</label>
 <textarea id="ownCueList" rows="3" placeholder="mastabas | mastabas&#10;tumba de djoser | primera pirámide conocida&#10;imhotep | 1:08"></textarea>
@@ -7407,8 +7407,8 @@ async function addIntervention(file,text,where){
       if(pt.cut===null)next.push(x,fresh);
       else{
         const tk=x.text.trim().split(/\s+/);
-        next.push({...x,text:tk.slice(0,pt.ti).join(' '),b:cutT,len:pt.cut},fresh,
-          {...x,text:tk.slice(pt.ti).join(' '),a:cutT+shift,b:x.b+shift,src:x.src+pt.cut,len:x.b-cutT});
+        next.push({...x,text:tk.slice(0,pt.ti).join(' '),b:cutT,len:pt.cut,wt:x.wt&&x.wt.slice(0,pt.ti)},fresh,
+          {...x,text:tk.slice(pt.ti).join(' '),a:cutT+shift,b:x.b+shift,src:x.src+pt.cut,len:x.b-cutT,wt:x.wt&&x.wt.slice(pt.ti).map(t=>Math.max(0,t-pt.cut))});
       }
     }else if(x.a>=cutT-.001)next.push({...x,a:x.a+shift,b:x.b+shift});
     else next.push(x);
@@ -7617,6 +7617,7 @@ function autoDates(){
       let era=null,len=0;
       if(rest[0]==='antes'&&rest[1]==='de'&&rest[2]==='cristo'){era='a. C.';len=3;}
       else if(rest[0]==='despues'&&rest[1]==='de'&&rest[2]==='cristo'){era='d. C.';len=3;}
+      else if(rest[0]==='antes'&&rest[1]==='de'&&rest[2]==='nuestra'&&cl[k+3]==='era'){era='a. C.';len=4;}
       else if(rest[0]==='ac'||rest[0]==='dc'){era=rest[0][0]+'. C.';len=1;}
       else if((rest[0]==='a'||rest[0]==='d')&&rest[1]==='c'&&/^[ad]\.$/i.test(tk[k])){era=rest[0]+'. C.';len=2;}
       if(!era&&!hace){i=Math.max(i,j-1);continue;}
@@ -7699,6 +7700,101 @@ async function loadFolder(list){
   $('folderInfo').textContent=out.join('\n');
 }
 $('fFolder').onchange=()=>{if($('fFolder').files.length)loadFolder($('fFolder').files);};
+/*SYNC-INI*/
+/* ===== Escuchar el audio y poner cada palabra en su momento exacto ===== */
+const _rowWordStartsIv=rowWordStarts;
+rowWordStarts=function(row){
+  if(row.wt&&row.wt.length===row.text.trim().split(/\s+/).filter(Boolean).length){const len=row.b-row.a;return row.wt.map(x=>row.a+clamp(x,0,Math.max(0,len-.02)));}
+  return _rowWordStartsIv(row);
+};
+function wordSim(a,b){
+  if(a===b)return 1;if(!a||!b)return 0;
+  const m=a.length,n=b.length;let p=Array.from({length:n+1},(_,i)=>i);
+  for(let i=1;i<=m;i++){const q=[i];for(let j=1;j<=n;j++)q[j]=Math.min(p[j]+1,q[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=q;}
+  return 1-p[n]/Math.max(m,n);
+}
+/* Empareja el guion con lo que de verdad se oye. heard=[[palabra,inicio,fin],…] */
+function alignWords(script,heard){
+  const cl=w=>norm(w).replace(/[^a-z0-9]/g,''),A=script.map(cl),B=heard.map(h=>cl(h[0])),m=A.length,n=B.length;
+  const S=Array.from({length:m+1},()=>new Float32Array(n+1)),T=Array.from({length:m+1},()=>new Uint8Array(n+1));
+  for(let i=1;i<=m;i++){S[i][0]=-i*.4;T[i][0]=1;}for(let j=1;j<=n;j++){S[0][j]=-j*.4;T[0][j]=2;}
+  for(let i=1;i<=m;i++)for(let j=1;j<=n;j++){
+    const d=S[i-1][j-1]+(wordSim(A[i-1],B[j-1])*2.4-1.1),u=S[i-1][j]-.4,l=S[i][j-1]-.4;
+    if(d>=u&&d>=l){S[i][j]=d;T[i][j]=0;}else if(u>=l){S[i][j]=u;T[i][j]=1;}else{S[i][j]=l;T[i][j]=2;}
+  }
+  const out=Array(m).fill(null);let good=0;
+  for(let i=m,j=n;i>0||j>0;){const t=T[i][j];if(i&&j&&t===0){if(wordSim(A[i-1],B[j-1])>=.45){out[i-1]={a:heard[j-1][1],b:heard[j-1][2]};good++;}i--;j--;}else if(i&&(t===1||!j))i--;else j--;}
+  for(let i=0;i<m;i++)if(!out[i]){
+    let k=i;while(k<m&&!out[k])k++;
+    const s=i?out[i-1].b:heard[0][1],e=k<m?out[k].a:Math.max(s+.1,heard[n-1][2]);
+    const w=[];for(let q=i;q<k;q++)w.push(Math.max(.6,sylCount(script[q])));const tot=w.reduce((x,y)=>x+y,0);let acc=0;
+    for(let q=i;q<k;q++){const x=s+(e-s)*acc/tot;acc+=w[q-i];out[q]={a:x,b:s+(e-s)*acc/tot};}
+    i=k;
+  }
+  return {times:out,score:good/Math.max(1,m)};
+}
+function applyHeard(heard){
+  const tk=r=>r.text.trim().split(/\s+/).filter(Boolean),score={};
+  for(const who of ['N','P']){
+    const list=rows.filter(r=>r.who===who);if(!list.length||!(heard[who]||[]).length)continue;
+    const ps=(voicePauses[who]||[]).filter(p=>p.len>=.2);
+    // una palabra no puede durar encima de un silencio: se corrige al punto donde de verdad suena
+    const clean=heard[who].map(([w,s,e])=>{for(const p of ps)if(p.a>s+.12&&p.b<e-.08&&e-s>.7)s=p.b;return [w,s,e];});
+    const all=list.flatMap(tk),al=alignWords(all,clean);score[who]=al.score;let k=0;
+    for(const w of al.times)for(const p of ps){if(w.a>=p.a-.02&&w.a<p.b)w.a=p.b;if(w.b>p.a+.05&&w.b<=p.b+.02)w.b=p.a+.05;if(w.b<w.a+.06)w.b=w.a+.06;}
+    for(let q=1;q<al.times.length;q++)if(al.times[q].a<al.times[q-1].a+.04)al.times[q].a=al.times[q-1].a+.04;
+    const dur=$(who==='N'?'n':loaded.p?'p':'r').duration;
+    list.forEach(r=>{const n=tk(r).length;r._w=al.times.slice(k,k+n);k+=n;});
+    list.forEach((r,i)=>{
+      const first=r._w[0].a,last=Math.max(...r._w.map(w=>w.b)),prev=i?list[i-1]._end:0;
+      r.src=Math.max(prev,first-.14);
+      const nx=list[i+1],lim=nx?nx._w[0].a-.14:dur;
+      const follows=rows[rows.indexOf(r)+1]===nx&&nx;
+      r._end=Math.min(dur,Math.max(last,follows?Math.min(lim,last+.9):Math.min(lim,last+.32)));
+      if(nx&&r._end>lim)r._end=Math.max(last,lim);
+      r.len=Math.max(.15,r._end-r.src);
+      r.wt=r._w.map(w=>Math.max(0,w.a-r.src));
+    });
+  }
+  let pos=0,prevWho=null;const gap=clamp(num('gapSpk'),0,3);
+  for(const r of rows){if(prevWho&&prevWho!==r.who)pos+=gap;prevWho=r.who;r.a=pos;r.b=pos+r.len;pos=r.b;delete r._w;delete r._end;}
+  wordClock.clear();renderRows();updateIntroInfo();buildCues(false);
+  return score;
+}
+const listenCode=`import {pipeline,env} from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5';env.allowLocalModels=false;let asr;
+onmessage=async e=>{const m=e.data;try{if(m.init){asr=await pipeline('automatic-speech-recognition','onnx-community/whisper-base_timestamped',{device:'wasm',dtype:'q8'});postMessage({ready:1});return;}
+const r=await asr(m.pcm,{language:'spanish',task:'transcribe',return_timestamps:'word'});postMessage({who:m.who,off:m.off,chunks:r.chunks});}catch(x){postMessage({err:String(x&&x.message||x),init:!!m.init});}}`;
+async function listenVoices(say){
+  const jobs=[],heard={N:[],P:[]};
+  for(const [who,id] of [['N','n'],['P',loaded.p?'p':'r']]){
+    if(!loaded[id]||!rows.some(r=>r.who===who))continue;
+    const b=await decodeVoice(loaded[id],loaded.p||who==='N'?who:null);
+    if(!voicePauses[who])await silences(loaded[id],who);
+    const oc=new OfflineAudioContext(1,Math.ceil(b.duration*16000),16000),s=oc.createBufferSource();s.buffer=b;s.connect(oc.destination);s.start();
+    const d=(await oc.startRendering()).getChannelData(0),mids=(voicePauses[who]||[]).filter(p=>p.len>=.3).map(p=>p.mid);
+    for(let a=0;a<b.duration-.2;){const c=mids.filter(x=>x>a+6&&x<a+24),z=b.duration-a<24?b.duration:c.length?c[c.length-1]:a+24;jobs.push({who,off:a,pcm:d.slice(a*16000|0,z*16000|0)});a=z;}
+  }
+  const wk=new Worker(URL.createObjectURL(new Blob([listenCode],{type:'text/javascript'})),{type:'module'});
+  try{await new Promise((ok,bad)=>{
+    let i=0;const next=()=>{if(i>=jobs.length)return ok();say('Escuchando el audio… '+Math.round(i/jobs.length*100)+'%');wk.postMessage(jobs[i++]);};
+    wk.onerror=()=>bad(Error('No se pudo cargar el reconocedor de voz. Revisa tu internet y prueba otra vez.'));
+    wk.onmessage=e=>{const m=e.data;if(m.err)return bad(Error('El reconocedor de voz falló: '+m.err));if(!m.ready)for(const c of m.chunks){const a=c.timestamp[0]+m.off;heard[m.who].push([c.text.trim(),a,(c.timestamp[1]??c.timestamp[0]+.2)+m.off]);}next();};
+    say('Bajando el reconocedor de voz (solo la primera vez)…');wk.postMessage({init:1});
+  });}finally{wk.terminate();}
+  return heard;
+}
+$('syncWords').onclick=async()=>{
+  if(running||locked)return;
+  const say=t=>{$('syncInfo').textContent=t;};
+  if(!rows.length){say('Primero pulsa «Leer y acomodar todo».');return;}
+  if($('mode').value!=='tracks'){say('Solo funciona con las voces en pistas separadas.');return;}
+  locked=true;$('syncWords').disabled=true;
+  try{const heard=await listenVoices(say),sc=applyHeard(heard);
+    const bad=Object.entries(sc).filter(x=>x[1]<.75).map(x=>x[0]==='N'?'el narrador':'Playtypus');
+    say('✔ Listo. Se reconoció '+Object.entries(sc).map(x=>Math.round(x[1]*100)+'% de '+(x[0]==='N'?'el narrador':'Playtypus')).join(' y ')+'.'+(bad.length?' OJO: el texto de '+bad.join(' y ')+' no coincide bien con su audio. Revísalo antes de exportar.':''));
+  }catch(e){say('✖ '+e.message);}finally{locked=false;$('syncWords').disabled=false;}
+};
+/*SYNC-FIN*/
 
 c.fillStyle='#100d1d';
 
