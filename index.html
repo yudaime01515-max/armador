@@ -86,6 +86,7 @@ html{background:#0e0918}body{background:radial-gradient(ellipse at top right,#38
 
 <section class="card">
 <h2>1. CARGAR ARCHIVOS</h2>
+<div style="border:2px solid #b5d40f;border-radius:10px;padding:12px;margin:8px 0 14px"><label>📁 CARGAR LA CARPETA ENTERA (por ejemplo «Ana 2.0»)</label><input id="fFolder" type="file" webkitdirectory multiple><small>Elige la carpeta y cada archivo se va solo a su casilla. Nada se sube a internet: todo se queda en tu computadora.</small><div id="folderInfo" class="status" style="white-space:pre-line">Todavía no elegiste ninguna carpeta.</div></div>
 
 <div class="grid">
 
@@ -7640,6 +7641,64 @@ _labelCardsAll=function(){
   key=[own,rows];return val;
 };}
 settings.push('autoDates');
+/* Nombres limpios en las cartas: "tumba_djoser" se lee "Tumba de Djoser" y "Papiro_recortado" se lee "Papiro". */
+for(const w of ['recortado','recortada','recorte','sin','fondo','png'])imageStop.add(w);
+{const _nn=niceName;niceName=function(s){
+  let x=String(s||'').replace(/[_]+/g,' ').replace(/\b(recortad[oa]|recorte|sin fondo|final|copia)\b/gi,' ').replace(/\(\d+\)/g,' ').replace(/\s+/g,' ').trim();
+  const f=String(s||'');
+  for(const r of rows){ // si el guion lo escribe con tildes o con "de", se copia de ahí
+    const tk=r.text.split(/\s+/).map(w=>w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,''));
+    const want=(norm(x).match(/[a-z0-9]+/g)||[]).filter(w=>!/^(de|del|la|el|los|las)$/.test(w));
+    if(!want.length)break;
+    for(let i=0;i<tk.length;i++){
+      let q=0,j=i;
+      while(j<tk.length&&q<want.length){const w=norm(tk[j]);if(w===want[q])q++;else if(!(q>0&&/^(de|del|la|el|los|las)$/.test(w)))break;j++;}
+      if(q===want.length){x=tk.slice(i,j).join(' ');return x.charAt(0).toUpperCase()+x.slice(1);}
+    }
+  }
+  return _nn(x||f);
+};}
+/* ===== Cargar la carpeta entera: reparte cada archivo en su casilla ===== */
+function sortFolder(files){
+  const nm=f=>norm(f.name),path=f=>norm(f.webkitRelativePath||f.name),ext=f=>(f.name.match(/\.([^.]+)$/)||[])[1]?.toLowerCase()||'';
+  const live=files.filter(f=>f.size>0&&!/^[.~]/.test(f.name)&&!/herramientas para ana/.test(path(f)));
+  const two=f=>/(^|[^0-9])(v|version|ver)?[ _.-]*0*2([^0-9]|$)/.test(nm(f).replace(/\.[^.]+$/,''));
+  const A=live.filter(f=>/^(mp3|wav|m4a|aac|ogg|flac|opus|wma)$/.test(ext(f))),V=live.filter(f=>/^(mp4|mov|mkv|webm|m4v|avi)$/.test(ext(f))),I=live.filter(f=>/^(png|jpe?g|webp)$/.test(ext(f))),T=live.filter(f=>ext(f)==='txt');
+  const isP=f=>/play ?_?-?typ|platyp|pipus|rinco|ornitorrinco/.test(nm(f)),isN=f=>/narra|kathy/.test(nm(f));
+  const pick=l=>{const b=l.filter(two);return b.length?b:l;};
+  const byName=(a,b)=>a.name.localeCompare(b.name,'es',{numeric:true});
+  const o={};
+  o.fP=pick(A.filter(isP)).sort(byName);
+  o.fN=pick(A.filter(f=>isN(f)&&!isP(f))).sort(byName).slice(0,1);
+  if(!o.fN.length)o.fN=A.filter(f=>!isP(f)).sort((a,b)=>b.size-a.size).slice(0,1);
+  o.fI=V.filter(f=>/intro/.test(nm(f))).sort((a,b)=>b.size-a.size).slice(0,1);
+  const rest=V.filter(f=>!o.fI.includes(f)&&!isP(f)),done=f=>/aprobad|final|demo|egipto agricultura|muestra|corregid/.test(nm(f));
+  const g=rest.filter(f=>!done(f));
+  o.fG=(g.length?g:[]).sort((a,b)=>b.size-a.size).slice(0,1);
+  const say=T.filter(f=>/dialog|guion|frases|texto|script/.test(nm(f)));
+  o.fT=(say.length?say:T).sort((a,b)=>(/dialog/.test(nm(b))?1:0)-(/dialog/.test(nm(a))?1:0)||b.size-a.size).slice(0,1);
+  const end=I.filter(f=>isP(f)||/logo|endcard/.test(nm(f)));
+  o.fEndPic=pick(end).slice(0,1);
+  o.fV=I.filter(f=>!end.includes(f)&&!/miniatura|thumbnail|captura|screenshot/.test(nm(f)));
+  const used=new Set(Object.values(o).flat());
+  return {o,left:live.filter(f=>!used.has(f))};
+}
+const folderNames={fG:'Gameplay',fN:'Narrador',fP:'Playtypus (voz)',fT:'Diálogo',fI:'Intro',fEndPic:'Playtypus del final',fV:'Viñetas'};
+async function loadFolder(list){
+  const {o,left}=sortFolder([...list]);
+  const size=f=>f.size>=1e9?(f.size/1e9).toFixed(1)+' GB':f.size>=1e6?Math.round(f.size/1e6)+' MB':Math.max(1,Math.round(f.size/1e3))+' KB';
+  const out=[];
+  for(const id of Object.keys(folderNames)){
+    const l=o[id];
+    if(!l.length){out.push('✖ '+folderNames[id]+': no lo encontré en la carpeta');continue;}
+    const dt=new DataTransfer();for(const f of l)dt.items.add(f);
+    $(id).files=dt.files;$(id).dispatchEvent(new Event('change',{bubbles:true}));
+    out.push('✔ '+folderNames[id]+': '+l.map(f=>f.name+' ('+size(f)+')').join(', '));
+  }
+  if(left.length)out.push('· Sin usar: '+left.map(f=>f.name+' ('+size(f)+')').join(', '));
+  $('folderInfo').textContent=out.join('\n');
+}
+$('fFolder').onchange=()=>{if($('fFolder').files.length)loadFolder($('fFolder').files);};
 
 c.fillStyle='#100d1d';
 
