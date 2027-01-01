@@ -86,7 +86,7 @@ html{background:#0e0918}body{background:radial-gradient(ellipse at top right,#38
 
 <section class="card">
 <h2>1. CARGAR ARCHIVOS</h2>
-<div style="border:2px solid #b5d40f;border-radius:10px;padding:12px;margin:8px 0 14px"><label>📁 CARGAR LA CARPETA ENTERA (por ejemplo «Ana 2.0»)</label><input id="fFolder" type="file" webkitdirectory multiple><small>Elige la carpeta y cada archivo se va solo a su casilla. Nada se sube a internet: todo se queda en tu computadora.</small><div id="folderInfo" class="status" style="white-space:pre-line">Todavía no elegiste ninguna carpeta.</div></div>
+<div style="border:2px solid #b5d40f;border-radius:10px;padding:12px;margin:8px 0 14px"><label>📁 CARGAR LA CARPETA ENTERA (por ejemplo «Ana 2.0»)</label><input id="fFolder" type="file" webkitdirectory multiple><small>Elige la carpeta y cada archivo se va solo a su casilla. Nada se sube a internet: todo se queda en tu computadora.</small><div id="folderInfo" class="status" style="white-space:pre-line">Todavía no elegiste ninguna carpeta.</div><button id="autoAll">✨ ARMAR TODO SOLO</button><div id="autoInfo" class="status">Elige la carpeta y pulsa este botón. Lee el diálogo, escucha las voces, sincroniza palabra por palabra, elige las tomas y pone la intro. Tarda unos 8 minutos.</div></div>
 
 <div class="grid">
 
@@ -7795,6 +7795,51 @@ $('syncWords').onclick=async()=>{
   }catch(e){say('✖ '+e.message);}finally{locked=false;$('syncWords').disabled=false;}
 };
 /*SYNC-FIN*/
+/* ===== Armar todo solo ===== */
+{const _nn2=niceName;niceName=s=>_nn2(s).replace(/^(Tumba|Templo) (?!de |del )/,'$1 de ').replace(/djoser/,'Djoser');}
+/* Mira toda la partida y elige tomas sin menús ni pantallas negras; cuando hablan de barcos o del río, busca agua. */
+async function chooseTakes(say){
+  if(!loaded.g||!rows.length)throw Error('Primero carga los archivos y pulsa «Leer y acomodar todo».');
+  const v=document.createElement('video'),u=URL.createObjectURL(loaded.g);v.muted=true;v.preload='auto';v.src=u;
+  await new Promise((ok,bad)=>{v.onloadeddata=ok;v.onerror=()=>bad(Error('No se pudo leer el gameplay.'));});
+  const L=clamp(num('takeLen')||5,1.5,30),n=Math.ceil(duration()/L),start=Math.max(0,sec($('gStart').value)||0);
+  const step=Math.max(L,(v.duration-start-L)/480),k=document.createElement('canvas');k.width=128;k.height=72;const x=k.getContext('2d',{willReadFrequently:true});
+  let gw=v.videoWidth;try{gw=gameplayWidth(v)||gw;}catch{}
+  const look=async t=>{await new Promise(r=>{const w=setTimeout(r,4000);v.onseeked=()=>{clearTimeout(w);r();};v.currentTime=t;});x.drawImage(v,0,0,gw,v.videoHeight,0,0,128,72);
+    const d=x.getImageData(0,6,128,50).data;let bl=0,wa=0,N=0;for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2];N++;if(r+g+b<60)bl++;if(b>r+15&&b>70)wa++;}
+    const c2=x.getImageData(40,18,48,24).data;let pa=0;for(let i=0;i<c2.length;i+=4){const r=c2[i],g=c2[i+1],b=c2[i+2];if((r>150&&g>110&&b>70&&r-b>40&&r-b<110&&Math.abs(r-g-35)<22)||(r<70&&g<75&&b<80&&r+g+b>110))pa++;}
+    return {t,bl:bl/N,wa:wa/N,pa:pa/(c2.length/4)};};
+  const S=[];
+  try{for(let t=start+.5;t<v.duration-L-.5;t+=step){S.push(await look(t));if(S.length%12===0)say('Mirando la partida… '+Math.round(t/v.duration*100)+'%');}}
+  finally{v.removeAttribute('src');v.load();URL.revokeObjectURL(u);}
+  const skip=v.duration*.06;let max=.26,all=[];
+  for(;max<1&&all.length<n*1.3;max+=.12)all=S.filter((s,i)=>S[i+1]&&s.t>=start+skip*.5&&[s,S[i+1]].every(q=>q.bl<=max&&q.pa<.46));
+  if(all.length<2)all=S.filter(s=>s.bl<.9);
+  const water=all.filter(s=>s.wa>=.13),land=all.filter(s=>s.wa<.13);
+  const kind=Array.from({length:n},(_,q)=>{const m=q*L+L/2,r=rows.find(r=>m>=r.a-.4&&m<r.b+.4);return water.length&&r&&/barco|balsa|nilo|mediterr|\bmar\b|naves|puerto|comercia|mercanc/.test(norm(r.text))?'W':'L';});
+  const pick=(pool,cnt)=>{const o=[];for(let j=0;j<cnt;j++){const a=Math.floor(j*pool.length/cnt),b=Math.max(a+1,Math.floor((j+1)*pool.length/cnt));o.push(pool.slice(a,b).reduce((p,q)=>q.bl<p.bl?q:p));}return o;};
+  const nw=kind.filter(z=>z==='W').length,pl=land.length?land:all,w=pick(water,nw),l=pick(pl,n-nw);let a=0,b=0;
+  $('corrections').value=kind.map((z,q)=>{const s=(z==='W'?w[a++]:l[b++]).t;return (q*L).toFixed(2)+'-'+((q+1)*L).toFixed(2)+' '+s.toFixed(2);}).join('\n');
+  config=getConfig();return n;
+}
+$('autoAll').onclick=async()=>{
+  const say=t=>{$('autoInfo').textContent=t;};
+  if(running||locked)return;
+  $('autoAll').disabled=true;
+  try{
+    say('1 de 4 · Leyendo los archivos…');await analyse();
+    if(!rows.length||/✖|Error/.test($('loadStatus').textContent))throw Error($('loadStatus').textContent||'No se pudieron leer los archivos.');
+    locked=true;
+    let sc={};
+    if($('mode').value==='tracks'){const heard=await listenVoices(t=>say('2 de 4 · '+t));sc=applyHeard(heard);}
+    const n=await chooseTakes(t=>say('3 de 4 · '+t));
+    if($('fI').files[0]){const p=rows.find(r=>r.who==='P'&&r.b>=8&&r.b<=45)||rows.find(r=>r.b>=12);$('introMode').value='manual';$('introAt').value=(p?p.b:15).toFixed(2);updateIntroInfo();}
+    config=getConfig();
+    const bad=Object.entries(sc).filter(x=>x[1]<.75).map(x=>x[0]==='N'?'el narrador':'Playtypus');
+    say('✔ Listo: voces sincronizadas, '+n+' tomas elegidas'+($('fI').files[0]?', intro en '+stamp(config.at):'')+'. '+(bad.length?'OJO: el texto de '+bad.join(' y ')+' no coincide bien con su audio; revísalo. ':'')+'Ahora mira una prueba con «▶ Ver prueba» y después «Exportar video completo MP4».');
+    locked=false;await still();
+  }catch(e){say('✖ '+e.message);}finally{locked=false;$('autoAll').disabled=false;}
+};
 
 c.fillStyle='#100d1d';
 
