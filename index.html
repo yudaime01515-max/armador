@@ -7863,6 +7863,14 @@ vignetteGroups=function(){
 if($('vignetteJoin')){$('vignetteJoin').addEventListener('change',()=>{vignetteGroups.cache=null;});if(!settings.includes('vignetteJoin'))settings.push('vignetteJoin');}
 {const _nn3=niceName;niceName=function(s){const k=norm(String(s||''));for(const f of $('fV').files){const o=f.name.replace(/\.[^.]+$/,'').normalize('NFC').trim();if(norm(o)===k)return _nn3(o);}return _nn3(s);};}
 /*GRUPOS-FIN*/
+/* Exporta a toda velocidad aunque la pestaña quede atrás: Chrome frena los relojes de las pestañas ocultas, este no. */
+if(!window.__wt){window.__wt=1;try{
+  const w=new Worker(URL.createObjectURL(new Blob(['onmessage=e=>{const [i,t]=e.data;setTimeout(()=>postMessage(i),t)}'],{type:'text/javascript'})));
+  const m=new Map(),st=window.setTimeout.bind(window),ct=window.clearTimeout.bind(window);let n=1e6;
+  w.onmessage=e=>{const f=m.get(e.data);if(f){m.delete(e.data);f();}};
+  window.setTimeout=(f,t=0,...a)=>{if(!document.hidden||typeof f!=='function')return st(f,t,...a);const i=n++;m.set(i,()=>f(...a));w.postMessage([i,t]);return i;};
+  window.clearTimeout=i=>{if(m.has(i))m.delete(i);else ct(i);};
+}catch{}}
 
 c.fillStyle='#100d1d';
 
