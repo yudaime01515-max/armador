@@ -373,7 +373,7 @@ fortaleza=🏰
 escalones=🔺</textarea>
 
 <label>Imágenes propias para viñetas (opcional, PNG o JPG). El nombre del archivo es la palabra: por ejemplo <b>oro.png</b> sale cuando el narrador dice «oro».</label>
-<input id="fV" type="file" accept="image/*" multiple><label><input type="checkbox" id="vignetteOneByOne" checked> Una imagen GRANDE a la vez, como en el video 1 (cada vez que dice un nombre, sale su cuadro grande)</label><label><input type="checkbox" id="vignetteEach"> Sacar la imagen cada vez que el narrador dice su nombre</label><label>Separación mínima entre dos veces la misma imagen (segundos)</label><input id="vignetteGap" type="number" min="0" max="120" step="1" value="8">
+<input id="fV" type="file" accept="image/*" multiple><label><input type="checkbox" id="vignetteJoin" checked> Juntar en la misma pantalla las imágenes que se nombran seguidas (hasta 4)</label><label><input type="checkbox" id="vignetteOneByOne" checked> Una imagen GRANDE a la vez, como en el video 1 (cada vez que dice un nombre, sale su cuadro grande)</label><label><input type="checkbox" id="vignetteEach"> Sacar la imagen cada vez que el narrador dice su nombre</label><label>Separación mínima entre dos veces la misma imagen (segundos)</label><input id="vignetteGap" type="number" min="0" max="120" step="1" value="8">
 <label>Qué gráficos poner</label><select id="cueMode"><option value="own" selected>Solo mis imágenes (carpeta Materiales de Ana), cada una una sola vez</option><option value="all">Todos los dibujos automáticos (como antes)</option></select>
 <label>Dónde va cada imagen (opcional, una por línea): archivo | cuándo</label>
 <textarea id="ownCueList" rows="3" placeholder="mastabas | mastabas&#10;tumba de djoser | primera pirámide conocida&#10;imhotep | 1:08"></textarea>
@@ -7840,6 +7840,29 @@ $('autoAll').onclick=async()=>{
     locked=false;await still();
   }catch(e){say('✖ '+e.message);}finally{locked=false;$('autoAll').disabled=false;}
 };
+/*GRUPOS-INI*/
+/* Las imágenes que se nombran seguidas salen juntas en la misma pantalla (hasta 4) y se quedan el tiempo justo para verlas. */
+{const _vgOne=vignetteGroups;
+vignetteGroups=function(){
+  if($('vignetteJoin')&&!$('vignetteJoin').checked)return _vgOne.apply(this,arguments);
+  const tk=(($('titleText')&&$('titleText').value)||'')+'|'+num('titleDur');
+  if(vignetteGroups.cache&&vignetteGroups.key===cues&&vignetteGroups.tkey===tk)return vignetteGroups.cache;
+  const list=cues.filter(q=>!(q.opening&&!$('boatOpening').checked)).map(q=>({cue:q,a:cueTime(q),d:cueDuration(q)})).sort((p,q)=>p.a-q.a);
+  const tOn=$('titleText')&&$('titleText').value.trim(),tEnd=tOn?titleCardTimes().b+.45:-1;
+  for(const it of list)if(tOn&&it.a<tEnd)it.a=tEnd;
+  const gs=[];
+  for(const it of list){const g=gs[gs.length-1],l=g&&g.items[g.items.length-1];if(g&&g.items.length<4&&it.a-l.a<3.2&&it.cue.row===l.cue.row)g.items.push(it);else gs.push({items:[it]});}
+  gs.forEach((g,i)=>{
+    const last=g.items[g.items.length-1],next=gs[i+1];g.a=g.items[0].a;
+    let b=last.a+(g.items.length>1?3.4:Math.max(last.d,3.6));
+    if(next)b=Math.min(b,next.items[0].a-.05);
+    g.b=Math.max(b,last.a+.9);
+  });
+  vignetteGroups.cache=gs;vignetteGroups.key=cues;vignetteGroups.tkey=tk;return gs;
+};}
+if($('vignetteJoin')){$('vignetteJoin').addEventListener('change',()=>{vignetteGroups.cache=null;});if(!settings.includes('vignetteJoin'))settings.push('vignetteJoin');}
+{const _nn3=niceName;niceName=function(s){const k=norm(String(s||''));for(const f of $('fV').files){const o=f.name.replace(/\.[^.]+$/,'').normalize('NFC').trim();if(norm(o)===k)return _nn3(o);}return _nn3(s);};}
+/*GRUPOS-FIN*/
 
 c.fillStyle='#100d1d';
 
