@@ -6328,7 +6328,8 @@ function drawCardsVignettesCards(t){
     const morph=n===2&&!!r0&&/(se convierten?|se vuelven?|se transforman?|pasan? a ser|termina(n)? siendo|→)/i.test(r0.text||'');
     const two=n===2&&!morph;
     // 2 imágenes = dos viñetas anchas lado a lado; 3 o 4 = fila de cartas
-    const cw=morph?610:two?820:410,ch=morph?710:two?660:522,gap=morph?270:two?96:56;
+    const named=$('cardLabels')?$('cardLabels').checked:true;
+    const cw=morph?610:two?(named?640:820):410,ch=morph?710:two?660:522,gap=morph?270:two?96:56;
     const total=n*cw+(n-1)*gap;
     const x0=(W-total)/2,y0=morph?60:two?80:58;
     if(morph&&t>=grp.items[0].a+.25){
@@ -6351,15 +6352,15 @@ function drawCardsVignettesCards(t){
       parchment(x,y,cw,ch,12);
       const own=ownImage(it.cue);
       const art=own||vignetteArt(vignetteType(it.cue),it.cue.v);
-      const full=two&&own;
-      const aw=full?cw-24:morph?cw-44:cw*.82,ah=full?ch-24:morph?ch*.7:ch*.64;
+      const full=two&&own&&!named,duo=two&&!full;
+      const aw=full?cw-24:morph?cw-44:cw*.82,ah=full?ch-24:morph||duo?ch*.7:ch*.64;
       let w=aw,h=w*art.height/art.width;if(h>ah){h=ah;w=h*art.width/art.height;}
       c.filter=own?'none':'sepia(1) saturate(.8) brightness(.85) contrast(1.15)';
       if(full){c.save();c.beginPath();c.roundRect(x+(cw-w)/2,y+(ch-h)/2,w,h,8);c.clip();c.drawImage(art,x+(cw-w)/2,y+(ch-h)/2,w,h);c.restore();}
       else if(morph&&own){const rx=x+22,ry=y+22,rw=cw-44,rh=ch*.72;const sc=Math.max(rw/art.width,rh/art.height);const dw=art.width*sc,dh=art.height*sc;c.save();c.beginPath();c.roundRect(rx,ry,rw,rh,6);c.clip();c.drawImage(art,rx+(rw-dw)/2,ry+(rh-dh)/2,dw,dh);c.restore();}
-      else c.drawImage(art,x+(cw-w)/2,y+(morph?22:ch*.08)+(ah-h)/2,w,h);
+      else c.drawImage(art,x+(cw-w)/2,y+(morph?22:duo?ch*.055:ch*.08)+(ah-h)/2,w,h);
       c.filter='none';
-      if(!full&&($('cardLabels')?$('cardLabels').checked:true)){
+      if(!full&&named){
         const name=niceName(it.cue.name||it.cue.k);
         let fs=morph?76:62;
         c.font='700 '+fs+'px Crimson, Georgia, serif';
