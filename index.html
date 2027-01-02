@@ -6454,6 +6454,13 @@ function labelCards(){
   return out;
 }
 function labelWords(){return new Set(labelCards().filter(x=>x.word).map(x=>x.word.split(' ')[0]));}
+/* En el título o la frase de un cartelito, « / » parte el texto en otra línea. */
+function labelSize(L){
+  const ti=String(L.title).split(/\s*\/\s*/),su=L.sub?String(L.sub).split(/\s*\/\s*/):[];
+  c.save();c.font='700 104px Titulo, Impact, "Arial Narrow", sans-serif';let w=Math.max(...ti.map(x=>c.measureText(x).width));
+  c.font='800 42px Poppins, system-ui, sans-serif';for(const x of su)w=Math.max(w,c.measureText(x).width);c.restore();
+  return {ti,su,w:Math.min(W*.75,w+90),h:(su.length?232:150)+(ti.length-1)*100+Math.max(0,su.length-1)*52};
+}
 function drawLabelCard(t){
   for(const L of labelCards()){
     if(t<L.at||t>L.b+.3)continue;
@@ -6462,19 +6469,15 @@ function drawLabelCard(t){
     c.save();
     c.globalAlpha*=k;
     const tf=104,sf=42;
-    c.font='700 '+tf+'px Titulo, Impact, "Arial Narrow", sans-serif';
-    const tw=c.measureText(L.title).width;
-    c.font='800 '+sf+'px Poppins, system-ui, sans-serif';
-    const sw=L.sub?c.measureText(L.sub).width:0;
-    const w=Math.min(W*.75,Math.max(tw,sw)+90),h=L.sub?232:150;
+    const z=labelSize(L),w=z.w,h=z.h;
     const x=40-(1-k)*30,y=40;
     c.fillStyle='rgba(22,19,17,.8)';
     c.beginPath();c.roundRect(x,y,w,h,12);c.fill();
     c.fillStyle='#f5a623';c.fillRect(x,y+10,10,h-20);
     c.textAlign='left';c.textBaseline='alphabetic';
     c.font='700 '+tf+'px Titulo, Impact, "Arial Narrow", sans-serif';
-    c.fillStyle='#ffffff';c.fillText(L.title,x+44,y+30+tf*.8);
-    if(L.sub){c.font='800 '+sf+'px Poppins, system-ui, sans-serif';c.fillStyle='#f5a623';c.fillText(L.sub,x+44,y+h-34);}
+    c.fillStyle='#ffffff';z.ti.forEach((x2,i)=>c.fillText(x2,x+44,y+30+tf*.8+i*100));
+    c.font='800 '+sf+'px Poppins, system-ui, sans-serif';c.fillStyle='#f5a623';z.su.forEach((x2,i)=>c.fillText(x2,x+44,y+h-34-(z.su.length-1-i)*52));
     c.restore();
   }
 }
@@ -7507,11 +7510,7 @@ labelCards=function(){
   return labelFix.out;
 };
 function labelRect(L){
-  c.save();
-  c.font='700 104px Titulo, Impact, "Arial Narrow", sans-serif';const tw=c.measureText(L.title).width;
-  c.font='800 42px Poppins, system-ui, sans-serif';const sw=L.sub?c.measureText(L.sub).width:0;
-  c.restore();
-  return {x:0,y:0,r:40+Math.min(W*.75,Math.max(tw,sw)+90),b:40+(L.sub?232:150)};
+  const z=labelSize(L);return {x:0,y:0,r:40+z.w,b:40+z.h};
 }
 function bubbleTopFor(e,t){
   const font=clamp(num('bubbleSize')||66,30,120),w=clamp(num('bubbleWidth')||860,400,1400);
