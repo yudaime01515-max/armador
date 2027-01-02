@@ -377,7 +377,7 @@ escalones=🔺</textarea>
 <label>Qué gráficos poner</label><select id="cueMode"><option value="own" selected>Solo mis imágenes (carpeta Materiales de Ana), cada una una sola vez</option><option value="all">Todos los dibujos automáticos (como antes)</option></select>
 <label>Dónde va cada imagen (opcional, una por línea): archivo | cuándo</label>
 <textarea id="ownCueList" rows="3" placeholder="mastabas | mastabas&#10;tumba de djoser | primera pirámide conocida&#10;imhotep | 1:08"></textarea>
-<small>"Cuándo" puede ser lo que dice el narrador o un tiempo como 1:08. Si lo dejas vacío, cada imagen sale la primera vez que el narrador dice su nombre.</small>
+<small>"Cuándo" puede ser lo que dice el narrador o un tiempo como 1:08. Si pones una flecha al final (sarcófago | a un rey →), la imagen anterior apunta con una flecha hacia esta. Si lo dejas vacío, cada imagen sale la primera vez que el narrador dice su nombre.</small>
 <small id="vignetteInfo"></small>
 <label>Estilo de viñeta</label><select id="vignetteStyle"><option value="asis">Tal cual vienen tus imágenes (como los gráficos de Ana)</option><option value="cards" selected>Como el video aprobado: cartas de pergamino (una sola = grande; varias en la misma frase = fila de hasta 4)</option><option value="stamp">Tarjeta sepia con sello rojo</option><option value="plain">Solo el dibujo</option></select>
 <label><input type="checkbox" id="cardLabels" checked> Escribir el nombre debajo de cada carta (Lino, Cebollas…)</label>
@@ -6325,7 +6325,7 @@ function drawCardsVignettesCards(t){
     const n=grp.items.length;
     const r0=rows[grp.items[0].cue.row];
     // "el trigo se convierte en pan": dos cartas altas con una flecha entre ellas
-    const morph=n===2&&!!r0&&/(se convierten?|se vuelven?|se transforman?|pasan? a ser|termina(n)? siendo|→)/i.test(r0.text||'');
+    const morph=n===2&&!!r0&&(!!grp.arrow||/(se convierten?|se vuelven?|se transforman?|pasan? a ser|termina(n)? siendo|→)/i.test(r0.text||''));
     const two=n===2&&!morph;
     // 2 imágenes = dos viñetas anchas lado a lado; 3 o 4 = fila de cartas
     const named=$('cardLabels')?$('cardLabels').checked:true;
@@ -6752,10 +6752,12 @@ function findPhrase(narr,phrase,after){
   }
   return null;
 }
+const arrowKeys=new Set();
 function ownCueList(){
-  const out=new Map();
+  const out=new Map();arrowKeys.clear();
   for(const line of String($('ownCueList')?$('ownCueList').value:'').split('\n')){
-    const [k,when]=line.split('|').map(x=>x&&x.trim());
+    let [k,when]=line.split('|').map(x=>x&&x.trim());
+    if(k&&when&&/(→|->)\s*$/.test(when)){when=when.replace(/\s*(→|->)\s*$/,'');arrowKeys.add(norm(k.replace(/\.[^.]+$/,'')));}
     if(k&&when)out.set(norm(k.replace(/\.[^.]+$/,'')),when);
   }
   return out;
@@ -7852,7 +7854,9 @@ vignetteGroups=function(){
   const tOn=$('titleText')&&$('titleText').value.trim(),tEnd=tOn?titleCardTimes().b+.45:-1;
   for(const it of list)if(tOn&&it.a<tEnd)it.a=tEnd;
   const gs=[];
-  for(const it of list){const g=gs[gs.length-1],l=g&&g.items[g.items.length-1];if(g&&g.items.length<4&&it.a-l.a<3.2&&it.cue.row===l.cue.row)g.items.push(it);else gs.push({items:[it]});}
+  for(const it of list){const g=gs[gs.length-1],l=g&&g.items[g.items.length-1];
+    if(g&&!g.arrow&&arrowKeys.has(it.cue.k)&&it.a-l.a<8){if(g.items.length>1){g.items.pop();gs.push({items:[l,it],arrow:true});}else{g.items.push(it);g.arrow=true;}continue;}
+    if(g&&!g.arrow&&g.items.length<4&&it.a-l.a<3.2&&it.cue.row===l.cue.row)g.items.push(it);else gs.push({items:[it]});}
   gs.forEach((g,i)=>{
     const last=g.items[g.items.length-1],next=gs[i+1];g.a=g.items[0].a;
     let b=last.a+(g.items.length>1?3.4:Math.max(last.d,3.6));
